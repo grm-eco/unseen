@@ -1,0 +1,55 @@
+[project]
+name = "unseen"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "cartopy>=0.25.0",
+    "dask[distributed]>=2026.7.1",
+    "geopandas>=1.1.4",
+    "h5netcdf>=1.8.1",
+    "hvplot>=0.12.2",
+    "ipykernel>=7.3.0",
+    "jupyterlab>=4.6.1",
+    "jupytext>=1.19.4",
+    "matplotlib>=3.11.0",
+    "netcdf4>=1.7.4",
+    "numpy>=2.5.1",
+    # Only used by scripts/export_land_cover.py, to read the land-cover colour
+    # spreadsheet. Kept in the main dependencies rather than an optional group
+    # because it is a small pure-Python wheel that cannot fail to install, so
+    # splitting it out would complicate `uv sync` for no benefit. The genuinely
+    # awkward dependency of that script -- GDAL -- is deliberately NOT here; see
+    # "Optional: regional land-cover figure" in the README.
+    "openpyxl>=3.1.5",
+    "pandas>=3.0.3",
+    "pyyaml>=6.0.3",
+    "regionmask>=0.13.0",
+    # Pulled in by rioxarray, but pinned explicitly. From 1.4.4 onwards the
+    # macOS Intel wheel is tagged macosx_15_0, so on an Intel Mac running
+    # anything older than macOS 15 there is no usable wheel and uv falls back to
+    # compiling rasterio from source, which needs a system GDAL and fails.
+    # 1.4.3 is the last release shipping a macosx_10_15 Intel wheel. It also has
+    # wheels for arm64 macOS, Linux and Windows, so the pin costs nothing
+    # elsewhere. Lift it once every machine in use is on macOS 15+ or arm64.
+    "rasterio==1.4.3",
+    "rioxarray>=0.22.0",
+    "scipy>=1.18.0",
+    "xarray>=2026.7.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# The analysis helpers live in src/ and are imported as `src.io`, `src.metrics`,
+# etc. Installing the project (uv sync) puts them on the path so the notebook can
+# `from src.io import ...` regardless of which directory it is launched from.
+[tool.hatch.build.targets.wheel]
+packages = ["src"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]

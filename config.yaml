@@ -1,0 +1,330 @@
+# =====================================================================
+# config.yaml — THE single source of truth for the UNSEEN NBS pilot.
+#
+# Everything that might change between runs, scenarios, or storylines lives
+# HERE, not in the code. Going from the 1-storyline pilot to the full
+# 5-storyline experiment should be an edit to this file, not a code change.
+#
+# Paths are relative to the repository root (the folder holding this file).
+# load_config() in src/io.py resolves them to absolute paths, so the notebook
+# works no matter which directory it is launched from.
+# =====================================================================
+
+project:
+  # The model grid and the Morondava boundary are both plain geographic
+  # lon/lat on WGS84, so no reprojection is needed before clipping.
+  crs: "EPSG:4326"
+
+paths:
+  data_root: data
+  # The Morondava hub is the ADM2 administrative district. Two hydrological
+  # boundaries were also delivered -- data/Morondava_Basin (a single HydroBASINS
+  # polygon, 21,598 km2, 52 grid cells) and data/Morondava_subcatchments (9
+  # sub-basins) -- but the analysis stays on the district so results remain
+  # comparable with earlier runs. Switching is a one-line edit here plus a change
+  # to the `boundary` block below.
+  boundary: data/Morondava_2/Morondava_2.shp
+  # The raw SEAS5.1 rainfall forcing, used only as an independent cross-check that
+  # t0 is the rainfall peak. It lived under data/old/seas_driving/, which was
+  # deleted when the superseded delivery was cleaned up, so the check is currently
+  # skipped (see `driving_available` on the storyline below). Nothing depends on
+  # it: the same rainfall is in every model output as `precip`, and t0 is confirmed
+  # from that. Restore the file and flip the flag to re-enable the check.
+  driving_dir: data/old/seas_driving
+  pft_frac_dir: data/PFT_fracs          # per-scenario PFT fraction inputs
+  outputs_figures: outputs/figures
+  outputs_tables: outputs/tables
+
+boundary:
+  # The shapefile holds a single ADM2 polygon; we select it by name so the
+  # same code keeps working if more districts are added later.
+  name_field: shapeName
+  name_value: Morondava
+
+# Event-relative analysis windows, in days from t0 (the rainfall peak).
+# Inclusive bounds. Every event metric is computed for BOTH windows.
+windows:
+  narrow: [-10, 20]
+  wide:   [-30, 30]
+
+# ---------------------------------------------------------------------
+# Storylines. A list of records so 1 -> 5 storylines is a YAML edit.
+# t0 is ALWAYS the rainfall-forcing peak, never a runoff peak.
+# ---------------------------------------------------------------------
+storylines:
+  - id: ens0_2010init
+    label: "SEAS5.1 Ens0 (init 2010-10-01)"
+    t0: 2011-02-16                  # rainfall peak over Morondava (verified on-grid)
+    peak_precip_mm_nominal: 218     # documented catalogue value
+    # On the delivered 0.25 deg grid the Morondava peak is 197.4 mm/day (peak cell)
+    # / 168.9 (catchment mean). Re-verified against the corrected delivery, which
+    # reproduces both figures exactly -- the 218 gap is a property of the forcing,
+    # not of the soil problem that was fixed. The pipeline computes and reports the
+    # on-grid value; 218 is retained here only as the documented nominal.
+    phenomenon: "Tropical cyclone, Mozambique Channel"
+    driving_file: Rainf.nc          # filename under paths.driving_dir
+    driving_available: false        # data/old/ deleted; t0 cross-check is skipped
+    is_pilot: true
+
+# ---------------------------------------------------------------------
+# Scenarios = land-cover configurations. EXACTLY ONE has is_baseline: true.
+# Every other scenario is compared against that baseline for the same storyline.
+#
+# `available` records whether the file is IN HAND. The full experiment is five
+# land covers; the July 2026 delivery withdrew the two afforestation runs, so
+# they stay listed (with their expected filenames) but are skipped by the loader
+# and the notebook. Re-enabling one is a single-word edit -- no code change.
+# ---------------------------------------------------------------------
+scenarios:
+  - id: degraded
+    label: "Current (degraded)"
+    file: seas5.1_adj_current_withoutTriff_withAdjCurrDump.Daily.nc
+    is_baseline: true
+    available: true
+  - id: restored
+    label: "Fully restored"
+    file: seas5.1_restored_withoutTriff_withResDump.Daily.nc
+    is_baseline: false
+    available: true
+  - id: restored_multi_use
+    label: "Restored, multi-use"
+    file: seas5.1_approp_combos_withoutTriff_withAppComDump.Daily.nc
+    is_baseline: false
+    available: true
+    mapping_confidence: inferred    # "approp_combos" -> multi-use is inferred; verify
+  - id: aff_exotics
+    label: "Misguided afforestation (exotic)"
+    file: seas5.1_afforest_exotic.Daily.nc
+    is_baseline: false
+    available: false                # withdrawn from the July 2026 delivery
+  - id: aff_indigenous
+    label: "Misguided afforestation (indigenous)"
+    file: seas5.1_afforest_indi.Daily.nc
+    is_baseline: false
+    available: false                # withdrawn from the July 2026 delivery
+
+# ---------------------------------------------------------------------
+# Dump-sensitivity runs. Same storyline, same LAND COVER as the scenario named
+# by `scenario_id`, but started from a DIFFERENT scenario's dump.
+#
+# The "dump" is the JULES restart file: it carries the prognostic state at run
+# start -- soil moisture (smcl, smc_tot, sthu) and soil/surface temperature. It
+# does NOT carry vegetation (frac, lai, canht) or soil properties (sm_sat); those
+# come from the ancillaries. Verified: `frac` is bit-identical between a scenario
+# and its dump-sensitivity twin, while first-record soil moisture differs by up to
+# 141 mm.
+#
+# WHY THEY EXIST. In the main `scenarios` above, each land cover was spun up under
+# ITSELF, so its dump is in equilibrium with its vegetation. That is the right
+# setup for "what if this landscape had been restored for decades" -- but it
+# CONFLATES two effects: the cover acting during the event, and the different
+# antecedent state that cover produced during spin-up. Re-running a cover from the
+# DEGRADED dump isolates the first, and answers a different, equally legitimate
+# question: "what if we restored today, with soil as it currently is?"
+#
+# The decomposition the notebook computes from these:
+#     total effect  =  (own dump vs baseline)
+#                   =  land cover during the run   (common dump vs baseline)
+#                   +  antecedent state            (own dump vs common dump)
+#
+# `degraded` needs no entry: its main run IS cover=degraded + dump=degraded, so it
+# is already the common-dump reference. That is why only two files were delivered.
+# ---------------------------------------------------------------------
+dump_sensitivity:
+  - scenario_id: restored
+    dump_from: degraded
+    file: dump_sensitivity/seas5.1_restored_withoutTriff_withAdjCurrDump.Daily.nc
+    available: true
+  - scenario_id: restored_multi_use
+    dump_from: degraded
+    file: dump_sensitivity/seas5.1_approp_combos_withoutTriff_withAdjCurrDump.Daily.nc
+    available: true
+
+# ---------------------------------------------------------------------
+# Historical reference runs -- the LSM driven by observation-based forcing
+# instead of a SEAS5.1 forecast, giving the climatological range against which
+# a storyline event is judged "unprecedented".
+#
+# A LIST of runs. Each declares its own resolution, because that determines which
+# metrics are honest: a "max 1-day runoff" cannot be computed from monthly means
+# (see metrics.py). The corrected delivery is DAILY for all three land covers, so
+# every metric the storyline uses has a like-for-like historical counterpart.
+# ---------------------------------------------------------------------
+historical:
+  period: "1980-2014"     # CONFIRMED from the delivered files: 12,784 daily records,
+                          # 1980-01-01 through 2014-12-31 -- exactly 35 years.
+                          # Project documents variously say 1989-2014 and 1989-2024;
+                          # the FILES are authoritative.
+  forcing: "E2O (eartH2Observe) -- observation-based reanalysis"
+  # The corrected delivery arrives ALREADY CROPPED to a 12 x 16 box around the hub
+  # (1.4 GB per daily file, down from ~153 GB on the full 128 x 168 domain), so
+  # `scripts/subset_to_hub.py` is no longer part of the workflow. It is kept for a
+  # future full-domain delivery; nothing here depends on it.
+  #
+  # The MONTHLY file from the previous delivery is superseded and archived under
+  # data/old/. Nothing is lost: every monthly statistic (annual maxima, DJF means)
+  # is computable from the daily series, and the notebook resamples to monthly only
+  # to keep the 35-year context plot legible.
+  runs:
+    - scenario_id: degraded
+      resolution: daily
+      file: e2o_Ddata_adj_current_withoutTriff_1980-2014.Daily.nc
+      available: true
+    - scenario_id: restored
+      resolution: daily
+      file: e2o_Ddata_restored_withoutTriff_1980-2014.Daily.nc
+      available: true
+    - scenario_id: restored_multi_use
+      resolution: daily
+      file: e2o_Ddata_apprcombos_withoutTriff_1980-2014.Daily.nc
+      available: true
+
+# ---------------------------------------------------------------------
+# Sensitivity runs on the CURRENT land cover. NOT NBS scenarios and NOT part
+# of the comparison; listed here only so the loader can find them if asked.
+#
+# Both belong to the SUPERSEDED delivery (they carry the unset soil ancillary) and
+# are archived under data/old/sensitivity_current/. They stay listed as a record of
+# what was run, marked unavailable so the loader skips them -- the same convention
+# the scenarios use. Do not re-enable them without corrected reruns.
+# ---------------------------------------------------------------------
+sensitivity:
+  - id: current_raw
+    file: old/sensitivity_current/seas5.1_current_raw.Daily.nc
+    available: false
+  - id: tes_frac
+    file: old/sensitivity_current/seas5.1_tes_frac.Daily.nc
+    available: false
+
+# ---------------------------------------------------------------------
+# Variables. For each analysis name we record the on-disk variable, its KIND,
+# and the output units.
+#   kind: flux  -> stored as kg m-2 s-1; multiply by seconds_per_day for mm/day
+#                  (kg m-2 == 1 mm of water).
+#   kind: state -> stored as kg m-2 == mm ALREADY; do NOT multiply.
+#
+# `divide_by` names a constant applied BEFORE the flux conversion. It exists for
+# evapotranspiration, which JULES does not output directly: we take the surface
+# latent heat flux (W m-2 = J s-1 m-2) and divide by the latent heat of
+# vaporisation (J kg-1) to get a water flux in kg m-2 s-1, then x86400 for mm/day.
+# This recipe comes from the data provider (July 2026) and REPLACES the earlier
+# use of fqw_gb -- they are genuinely different fields, not a rename.
+# ---------------------------------------------------------------------
+variables:
+  precip:         {var: precip,        kind: flux,  units_out: "mm/day", role: forcing}
+  runoff:         {var: runoff,        kind: flux,  units_out: "mm/day"}
+  surf_runoff:    {var: surf_roff,     kind: flux,  units_out: "mm/day"}
+  subsurf_runoff: {var: sub_surf_roff, kind: flux,  units_out: "mm/day"}
+  et:             {var: latent_heat,   kind: flux,  units_out: "mm/day",
+                   divide_by: latent_heat_of_vaporisation}
+  # Retained as a cross-check on the ET definition above, NOT as the headline ET.
+  # On the corrected delivery the two agree closely over the hub (catchment means
+  # 3.74 vs 3.67 mm/day) and are both POSITIVE -- a healthy surface energy balance.
+  # On the superseded delivery both were large and negative; see data_notes.md.
+  et_fqw:         {var: fqw_gb,        kind: flux,  units_out: "mm/day"}
+  soil_moisture:  {var: smc_tot,       kind: state, units_out: "mm"}      # STATE: no *86400
+  # Per-layer soil moisture. Carries an extra `soil` dimension (4 layers), so it
+  # is NOT interchangeable with soil_moisture in the catchment-mean code paths.
+  soil_moisture_layers: {var: smcl,    kind: state, units_out: "mm"}
+
+# ---------------------------------------------------------------------
+# Surface types (JULES PFTs). The ORDER IS THE CONTRACT: it is the order of the
+# `type` dimension in the model's `frac` variable and of the bands in the
+# PFT_fracs GeoTIFFs, so do not reorder without checking both.
+#
+# `colour` is a hex RGB taken from `data/colours_lc_classes.xlsx`, which gives the
+# UNLCCS/ESA-CCI palette by CLASS NAME. JULES PFTs are not UNLCCS classes, so each
+# one below borrows the colour of its nearest UNLCCS equivalent -- recorded in the
+# comment so the choice is auditable and a scientist can change it here alone.
+# The two needleleaf types are essentially absent over Madagascar (max fraction
+# ~2e-4), so their colours are cosmetic.
+# ---------------------------------------------------------------------
+surface_types:
+  - {id: tropical_broadleaf_evergreen_tree,  label: "Tropical broadleaf evergreen tree", colour: "006400"}   # Tree cover, broadleaved, evergreen
+  - {id: temperate_broadleaf_evergreen_tree, label: "Temperate broadleaf evergreen tree", colour: "788200"}  # Tree cover, mixed leaf type
+  - {id: broadleaf_deciduous_tree,           label: "Broadleaf deciduous tree",           colour: "00A000"}  # Tree cover, broadleaved, deciduous
+  - {id: needleleaf_evergreen_tree,          label: "Needleleaf evergreen tree",          colour: "00785A"}  # near-absent here
+  # NOTE the extra underscore: the delivered files really do spell this one
+  # `needle_leaf_...` while the evergreen type above is `needleleaf_...`. Matching
+  # the file exactly is what lets io.open_pft_fractions verify the order strictly.
+  - {id: needle_leaf_deciduous_tree,         label: "Needleleaf deciduous tree",          colour: "009678"}  # near-absent here
+  - {id: grass_c3,                           label: "C3 grass",                           colour: "FFB432"}  # Grassland
+  - {id: grass_c4,                           label: "C4 grass",                           colour: "DCB432"}  # Mosaic herbaceous cover
+  - {id: evergreen_shrub,                    label: "Evergreen shrub",                    colour: "966400"}  # Shrubland
+  - {id: deciduous_shrub,                    label: "Deciduous shrub",                    colour: "FF9A70"}  # Bush encroached savanna
+  - {id: urban,                              label: "Urban",                              colour: "C31400"}  # Urban areas
+  - {id: water,                              label: "Water",                              colour: "0046C8"}  # Water bodies
+  - {id: bare_soil,                          label: "Bare soil",                          colour: "FFF5D7"}  # Bare areas
+  - {id: snow_ice,                           label: "Snow / ice",                         colour: "FFFFFF"}  # not in the UNLCCS table
+
+# ---------------------------------------------------------------------
+# Regional land cover -- the SOURCE land-cover maps, at ~1 km, used for the
+# orientation figure.
+#
+# These come from `data/landcover_arcgis.gdb`, which holds one categorical raster
+# per scenario (14390 x 11100, ~300 m, UNLCCS classes). The geodatabase cannot be
+# read by the GDAL bundled with this project's rasterio wheel, so the rasters are
+# extracted ONCE by `scripts/export_land_cover.py` into `data/derived/`:
+#
+#   uv run python scripts/export_land_cover.py
+#
+# That script needs an external GDAL >= 3.7 with raster support in the OpenFileGDB
+# driver (a conda-forge `gdal` works; it finds one automatically). It also does two
+# things that must not be undone: it resamples with MODE (majority) because these
+# are class codes, and it REMAPS every scenario onto one shared code scheme, since
+# each raster in the geodatabase numbers its own classes alphabetically -- value 2
+# is "Bush encroached savanna" in one and "Grassland" in another.
+#
+# Colours come from `data/colours_lc_classes.xlsx` (UNLCCS palette), joined to each
+# raster's attribute table by class name at export time.
+# ---------------------------------------------------------------------
+land_cover:
+  class_table: derived/land_cover_classes.csv
+  # Per-scenario map, keyed by the scenario ids above. The orientation figure uses
+  # the baseline's; the others are available for a land-cover comparison figure.
+  maps:
+    degraded: derived/land_cover_adj_current.tif
+    restored: derived/land_cover_restored.tif
+    restored_multi_use: derived/land_cover_approp_combos.tif
+    aff_exotics: derived/land_cover_afforest_exotic.tif
+    aff_indigenous: derived/land_cover_afforest_indigenous.tif
+  ocean_colour: "AFC8DC"
+  # Map view for the orientation figure: [lon_min, lon_max, lat_min, lat_max].
+  # The source raster spans 11-51 E / 35-4 S -- all of southern Africa -- in which
+  # the 4 x 3 degree model domain is an unreadable speck. Framed on Madagascar and
+  # the Mozambique Channel instead, which is the scale the storyline lives at.
+  # CHANGING THIS also requires re-running the export script, which crops to it.
+  regional_extent: [41.0, 51.5, -26.5, -11.0]
+
+constants:
+  seconds_per_day: 86400
+  # Latent heat of vaporisation of water, J kg-1. The value specified by the data
+  # provider; JULES itself uses ~2.501e6 at 0 C, so do not "correct" this silently.
+  latent_heat_of_vaporisation: 2454000
+  # JULES/UM writes unset ancillary points as -1e10, but the files DECLARE their
+  # fill value as -1e20. CF-compliant readers therefore mask -1e20 and let -1e10
+  # through as if it were real data. Anything at or below this threshold is
+  # masked to NaN on load. See data_notes.md, "Soil ancillary".
+  #
+  # This is now a GUARD, not a repair: the corrected delivery contains no -1e10
+  # points at all. Keep it -- it costs nothing, no real hydrological quantity comes
+  # within nine orders of magnitude of it, and it catches a regression immediately.
+  # NOTE the explicit "+" in the exponent: PyYAML's YAML 1.1 float pattern requires
+  # a signed exponent, so "-1.0e9" would silently load as the STRING "-1.0e9".
+  missing_data_sentinel: -1.0e+9
+
+# ---------------------------------------------------------------------
+# Time handling. The JULES outputs are stamped at the END of each averaging day
+# (the record labelled 2011-02-17 is really calendar day 2011-02-16, per its
+# time_bounds). The SEAS driving file is stamped on the calendar day. io.py
+# normalises BOTH to the calendar day (period start) so rainfall and runoff line
+# up. A naive .sel(time="2011-02-16") on the model output would be WRONG.
+# ---------------------------------------------------------------------
+time:
+  jules_stamp: end_of_period
+  driving_stamp: on_day
+  normalise_to: period_start
+
+plotting:
+  cmap_sequential: viridis
+  cmap_diverging: RdBu_r
