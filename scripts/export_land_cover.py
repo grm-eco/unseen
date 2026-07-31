@@ -77,37 +77,64 @@ RASTER_TO_SCENARIO = {
 }
 
 
+def gdal_candidate_folders() -> list[Path]:
+    """Folders that might hold a gdalinfo/gdal_translate pair, likeliest first.
+
+    Split out from find_gdal_tools below because it is all platform trivia and
+    nothing else: conda and mamba put the GDAL binaries in `envs/<name>/bin` on
+    macOS and Linux but in `envs/<name>/Library/bin` on Windows, and the
+    system-wide install is Homebrew on a Mac, OSGeo4W or QGIS on Windows.
+    Anything already on PATH wins, so an environment the user has activated
+    themselves is tried before any of these guesses.
+    """
+    folders = []
+    on_path = shutil.which("gdalinfo")
+    if on_path:
+        folders.append(Path(on_path).parent)
+
+    home = Path.home()
+    conda_roots = ["mambaforge", "miniforge3", "miniconda3", "anaconda3"]
+    if sys.platform == "win32":
+        for root in conda_roots:
+            folders.extend(sorted((home / root / "envs").glob("*/Library/bin")))
+        folders.append(Path(r"C:\OSGeo4W\bin"))
+        folders.extend(sorted(Path(r"C:\Program Files").glob("QGIS*/bin")))
+    else:
+        for root in conda_roots:
+            folders.extend(sorted((home / root / "envs").glob("*/bin")))
+        folders.append(Path("/opt/homebrew/bin"))     # Homebrew, Apple silicon
+        folders.append(Path("/usr/local/bin"))        # Homebrew, Intel
+    return folders
+
+
 def find_gdal_tools() -> tuple[str, str]:
     """Locate a gdalinfo/gdal_translate pair that can read FileGDB rasters.
 
-    Checks anything already on PATH first, then the conda environments this
-    machine happens to have. Returns the two executable paths, or exits with an
-    explanation — a missing external tool should say what to install, not fail
-    with a confusing GDAL error three steps later.
+    Tries each candidate folder in turn. Returns the two executable paths, or
+    exits with an explanation — a missing external tool should say what to
+    install, not fail with a confusing GDAL error three steps later.
     """
-    candidates = []
-    on_path = shutil.which("gdalinfo")
-    if on_path:
-        candidates.append(Path(on_path).parent)
-    candidates.extend(sorted((Path.home() / "mambaforge" / "envs").glob("*/bin")))
-    candidates.append(Path("/opt/homebrew/bin"))
-
-    for folder in candidates:
-        info, translate = folder / "gdalinfo", folder / "gdal_translate"
-        if not (info.is_file() and translate.is_file()):
+    for folder in gdal_candidate_folders():
+        # shutil.which, not a plain is_file() check: on Windows the executables
+        # are gdalinfo.exe and gdal_translate.exe, and only which() consults
+        # PATHEXT to find them. It also skips a name that is not executable.
+        gdalinfo = shutil.which("gdalinfo", path=str(folder))
+        gdal_translate = shutil.which("gdal_translate", path=str(folder))
+        if not (gdalinfo and gdal_translate):
             continue
         # Version alone is not enough — the build must actually carry raster
         # support in OpenFileGDB, so ask it to open the real file.
-        probe = subprocess.run([str(info), str(GEODATABASE)],
+        probe = subprocess.run([gdalinfo, str(GEODATABASE)],
                                capture_output=True, text=True)
         if probe.returncode == 0 and "SUBDATASET_1_NAME" in probe.stdout:
-            return str(info), str(translate)
+            return gdalinfo, gdal_translate
 
     sys.exit(
         "No GDAL that can read FileGDB rasters was found.\n"
         "Need GDAL >= 3.7 built with raster support in the OpenFileGDB driver.\n"
         "Install one with:  conda create -n gdal -c conda-forge gdal\n"
-        "(or `brew install gdal`), then re-run this script."
+        "(or `brew install gdal` on macOS, or the OSGeo4W installer on Windows),\n"
+        "then re-run this script."
     )
 
 

@@ -1,0 +1,14 @@
+# Line endings. pandas `to_csv` writes the platform terminator, so a run on
+# Windows would otherwise rewrite every table in outputs/tables/ with CRLF and
+# show it as a whole-file diff. Normalise text to LF in the repository and on
+# checkout, on every platform.
+* text=auto eol=lf
+
+# Files git might otherwise sniff as text and try to normalise.
+*.png binary
+*.tif binary
+*.nc binary
+*.xlsx binary
+*.shp binary
+*.dbf binary
+*.shx binary

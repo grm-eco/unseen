@@ -13,17 +13,52 @@ YAML edit.
 
 ## Setup
 
-Environment is [uv](https://docs.astral.sh/uv/). Nothing else is needed:
+Everything runs through [uv](https://docs.astral.sh/uv/). No system Python needed: uv
+downloads its own interpreter (3.12, pinned in `.python-version`).
+
+macOS and Linux, in a terminal:
 
 ```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
 uv sync
 ```
 
+Windows, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+uv sync
+```
+
+Open a fresh terminal between those two commands. The installer puts `uv` on PATH and
+the shell already running will not have picked that up. On Windows
+`winget install --id=astral-sh.uv -e` is an alternative, and
+`winget install --id=Git.Git -e` gets git if the repo still has to be cloned.
+
+`uv sync` reads `uv.lock`, which carries wheels for macOS (arm64 and Intel), Linux and
+64-bit Windows. Every dependency installs as a prebuilt wheel on those, so no compiler
+and no system GDAL are involved. Windows on ARM is the exception: cartopy and rasterio
+publish no `win_arm64` wheel at the pinned versions, so uv falls back to building them
+from source and that fails. Use an x86-64 Windows machine.
+
+Never `pip install` or `conda install` into the environment. `uv add <package>` to add a
+dependency, `uv run <command>` to run anything inside it.
+
+### Shells
+
+Every command below is a single line with no backslash continuations, and `$PWD` expands
+in bash, zsh and PowerShell alike, so the same text works in all three. Run them from the
+repo root.
+
 ### Data
 
-Nothing to prepare. The delivery arrives cropped to a 12 x 16 box around the hub
-(22 MB per storyline run, 1.36 GB per historical run), so `data/` is ready to open.
-`scripts/subset_to_hub.py` is kept for a future full-domain delivery.
+`data/` is not in the repository (it is in `.gitignore`), so a fresh clone has code but
+no model output. Copy the delivered `data/` folder in next to `config.yaml` and nothing
+else is needed: it arrives cropped to a 12 x 16 box around the hub (22 MB per storyline
+run, 1.36 GB per historical run), ready to open. `config.yaml` names every file expected
+and `load_config` reports all the missing ones at once, so a partial copy fails clearly
+rather than halfway through the analysis. `scripts/subset_to_hub.py` is kept for a future
+full-domain delivery.
 
 `data/old/` held the superseded delivery, the one with the unset soil ancillary, and
 has been deleted; `data_notes.md` records what it held and why. Nothing depends on it.
@@ -36,14 +71,14 @@ rainfall is in every model output as `precip`, and t0 is confirmed from that.
 Register once:
 
 ```bash
-uv run python -m ipykernel install --user --name unseen-nbs \
-    --display-name "UNSEEN NBS (uv)"
+uv run python -m ipykernel install --user --name unseen-nbs --display-name "UNSEEN NBS (uv)"
 ```
 
 Then open `notebooks/01_morondava_pilot.ipynb` and pick the UNSEEN NBS (uv) kernel
-(top-right in VS Code, or Kernel > Change Kernel). Re-run it if the project directory
-moves: the kernelspec stores an absolute path to the venv, and a stale one fails with
-a confusing `FileNotFoundError`.
+(top-right in VS Code, or Kernel > Change Kernel). VS Code needs its Python and Jupyter
+extensions for that menu to appear. Re-run the command if the project directory moves:
+the kernelspec stores an absolute path to the venv, and a stale one fails with a
+confusing `FileNotFoundError`.
 
 ## Running it
 
@@ -59,13 +94,15 @@ Rebuild the notebook from the `.py` and run it with outputs:
 
 ```bash
 uv run python -m jupytext --sync $PWD/notebooks/01_morondava_pilot.py
-uv run python -m nbconvert --to notebook --execute --inplace \
-    --ExecutePreprocessor.kernel_name=unseen-nbs \
-    notebooks/01_morondava_pilot.ipynb
+uv run python -m nbconvert --to notebook --execute --inplace --ExecutePreprocessor.kernel_name=unseen-nbs notebooks/01_morondava_pilot.ipynb
 ```
 
+jupytext needs an absolute path there; a relative one fails.
+
 Both write the same figures to `outputs/figures/` and tables to `outputs/tables/`.
-The CSVs come out byte-identical either way.
+The CSVs come out byte-identical either way. pandas writes them with the platform line
+terminator, so `.gitattributes` normalises the repository to LF and a Windows run does
+not come back as a diff in every table.
 
 ## Optional: regional land-cover figure
 
@@ -89,15 +126,18 @@ It writes GeoTIFFs and a class/colour table to `data/derived/`. After that the f
 works with plain `rasterio`. Re-run only if the geodatabase or
 `data/colours_lc_classes.xlsx` changes.
 
-The script finds a usable GDAL itself (any conda env with `gdal >= 3.7`, or Homebrew),
-testing candidates by opening the file rather than trusting version numbers. If it
-finds none it says so and stops. Get one with:
+The script finds a usable GDAL itself, testing candidates by opening the geodatabase
+rather than trusting version numbers. It looks at whatever is on PATH, then at conda and
+mamba environments under your home directory, then at Homebrew on macOS and OSGeo4W or
+QGIS on Windows. If it finds none it says so and stops. Get one with:
 
 ```bash
-conda create -n gdal -c conda-forge gdal      # or: brew install gdal
+conda create -n gdal -c conda-forge gdal
 ```
 
-No need to activate it. The script only borrows `gdalinfo` and `gdal_translate`.
+That works on all three platforms. `brew install gdal` on macOS and the OSGeo4W installer
+on Windows are alternatives. No need to activate anything: the script only borrows
+`gdalinfo` and `gdal_translate` (`.exe` on Windows).
 
 ## Layout
 
