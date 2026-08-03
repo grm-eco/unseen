@@ -1,12 +1,12 @@
-"""Crop a full-domain JULES output down to the Morondava hub.
+"""Crop a full-domain JULES output down to the Morondava catchment.
 
 WHY THIS EXISTS
 ---------------
 The daily historical runs are ~153 GB each on the full 128 x 168 domain, but the
-analysis only ever uses the 19 grid cells that intersect the Morondava hub —
-about 0.09% of every field. Carrying the full domain around is impractical (three
-land covers would be ~460 GB), so each delivery is cropped once, here, and the
-analysis reads the small result.
+analysis only ever uses the few dozen grid cells over the Morondava catchment —
+well under 1% of every field. Carrying the full domain around is impractical
+(three land covers would be ~460 GB), so each delivery is cropped once, here, and
+the analysis reads the small result.
 
 WHAT IT PRODUCES
 ----------------
@@ -38,7 +38,8 @@ import xarray as xr
 # Make `src` importable when this is run as a plain script from the repo root.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.io import clip_to_morondava, load_boundary, load_config  # noqa: E402
+from src.io import (analysis_boundary_name, clip_to_morondava,  # noqa: E402
+                    load_map_boundaries, load_config)
 
 
 # Variables worth keeping. Everything the analysis reads, plus `frac` for the
@@ -72,10 +73,8 @@ def variables_to_keep(cfg: dict, available: set[str]) -> list[str]:
 
 
 def subset_to_hub(input_path: Path, output_path: Path, cfg: dict) -> None:
-    """Crop one full-domain file to the hub and write it, preserving raw units."""
-    gdf = load_boundary(cfg["paths"]["boundary_abs"],
-                        cfg["boundary"]["name_field"],
-                        cfg["boundary"]["name_value"])
+    """Crop one full-domain file to the catchment and write it, preserving units."""
+    catchment = load_map_boundaries(cfg)[analysis_boundary_name(cfg)]
 
     # decode_cf=False keeps the raw stored values and attributes untouched, so the
     # cropped file is a faithful copy. The one exception is `time_bounds`, which
@@ -90,7 +89,12 @@ def subset_to_hub(input_path: Path, output_path: Path, cfg: dict) -> None:
                if {"y", "x"} <= set(raw[name].dims)]
     ungridded = [name for name in kept if name not in gridded]
 
-    clipped = clip_to_morondava(raw[gridded], gdf, method="intersect")
+    # Deliberately "intersect", NOT the analysis rule in cfg["boundaries"]. This
+    # crop is permanent and the analysis rule is not: cropping with the more
+    # inclusive footprint rule keeps every cell that a later switch back to
+    # "intersect" would ask for. Cropping with "center" would silently throw those
+    # cells away, and the only fix would be re-reading the 153 GB original.
+    clipped = clip_to_morondava(raw[gridded], catchment, method="intersect")
     for name in ungridded:
         clipped[name] = raw[name]
 
@@ -100,12 +104,12 @@ def subset_to_hub(input_path: Path, output_path: Path, cfg: dict) -> None:
     n_kept = int(clipped["precip"].isel(time=0).notnull().sum())
     print(f"cropped {raw.sizes['y']} x {raw.sizes['x']} -> "
           f"{clipped.sizes['y']} x {clipped.sizes['x']} bounding block, "
-          f"{n_kept} cells inside the hub, {clipped.sizes['time']} time steps")
+          f"{n_kept} cells inside the catchment, {clipped.sizes['time']} time steps")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     clipped.attrs["subset_of"] = str(input_path)
     clipped.attrs["subset_note"] = (
-        "Cropped to grid cells intersecting the Morondava hub by "
+        "Cropped to grid cells intersecting the Morondava catchment by "
         "scripts/subset_to_hub.py. Units and time stamps are UNCHANGED from the "
         "source file."
     )

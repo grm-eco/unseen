@@ -4,8 +4,8 @@ events.py — event-relative time indexing and window construction.
 t0 is the day of peak rainfall (the storyline anchor, from config.yaml). Every
 event plot and metric is expressed relative to t0 through a ``days_from_t0``
 coordinate — never a calendar date — so different storylines line up on the same
-axis. The rainfall peak is found WITHIN the Morondava hub, never over the whole
-domain (the domain-wide maximum is an unrelated offshore event).
+axis. The rainfall peak is found WITHIN the Morondava catchment, never over the
+whole domain (the domain-wide maximum is an unrelated offshore event).
 """
 from __future__ import annotations
 
@@ -45,10 +45,10 @@ def select_window(ds, window):
     return ds.isel(time=np.flatnonzero(in_window.values))
 
 
-def find_rainfall_peak(precip_hub, reduce="mean"):
-    """Return (date, value) of the rainfall peak over the Morondava hub.
+def find_rainfall_peak(precip_catchment, reduce="mean"):
+    """Return (date, value) of the rainfall peak over the Morondava catchment.
 
-    IMPORTANT: pass rainfall that is ALREADY restricted to the hub. The
+    IMPORTANT: pass rainfall that is ALREADY clipped to the catchment. The
     domain-wide maximum here is an unrelated offshore event (2011-04-06), so a
     whole-grid ``argmax`` would return the wrong t0. This function reduces over
     space and then finds the peak day:
@@ -62,11 +62,11 @@ def find_rainfall_peak(precip_hub, reduce="mean"):
         The peak day and its value (mm/day). Use it to confirm the config t0 and
         to report the on-grid magnitude (which differs from the documented 218).
     """
-    spatial_dims = [d for d in precip_hub.dims if d != "time"]
+    spatial_dims = [d for d in precip_catchment.dims if d != "time"]
     if reduce == "mean":
-        series = precip_hub.mean(dim=spatial_dims)
+        series = precip_catchment.mean(dim=spatial_dims)
     elif reduce == "max":
-        series = precip_hub.max(dim=spatial_dims)
+        series = precip_catchment.max(dim=spatial_dims)
     else:
         raise ValueError(f"reduce must be 'mean' or 'max', got {reduce!r}")
     peak_day = pd.Timestamp(series.idxmax("time").values).date()

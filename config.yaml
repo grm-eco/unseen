@@ -11,19 +11,12 @@
 # =====================================================================
 
 project:
-  # The model grid and the Morondava boundary are both plain geographic
-  # lon/lat on WGS84, so no reprojection is needed before clipping.
+  # The model grid and every delivered boundary are plain geographic lon/lat on
+  # WGS84, so no reprojection is needed before clipping.
   crs: "EPSG:4326"
 
 paths:
   data_root: data
-  # The Morondava hub is the ADM2 administrative district. Two hydrological
-  # boundaries were also delivered -- data/Morondava_Basin (a single HydroBASINS
-  # polygon, 21,598 km2, 52 grid cells) and data/Morondava_subcatchments (9
-  # sub-basins) -- but the analysis stays on the district so results remain
-  # comparable with earlier runs. Switching is a one-line edit here plus a change
-  # to the `boundary` block below.
-  boundary: data/Morondava_2/Morondava_2.shp
   # The raw SEAS5.1 rainfall forcing, used only as an independent cross-check that
   # t0 is the rainfall peak. It lived under data/old/seas_driving/, which was
   # deleted when the superseded delivery was cleaned up, so the check is currently
@@ -35,11 +28,66 @@ paths:
   outputs_figures: outputs/figures
   outputs_tables: outputs/tables
 
-boundary:
-  # The shapefile holds a single ADM2 polygon; we select it by name so the
-  # same code keeps working if more districts are added later.
-  name_field: shapeName
-  name_value: Morondava
+# ---------------------------------------------------------------------
+# Boundaries. EXACTLY ONE layer carries `role: analysis` -- that polygon, and
+# nothing else, decides which grid cells every metric is computed over. The rest
+# are `role: reference`: drawn on maps for orientation, never used to select a
+# cell.
+#
+# The analysis unit is the HYDROLOGICAL CATCHMENT, the union of the nine
+# delivered HydroBASINS sub-basins (21,658 km2). It replaced the ADM2
+# administrative district (data/Morondava_2, 5,691 km2), which was a political
+# boundary: a "catchment total" over it was not a catchment total of anything.
+# The district is retained as a reference layer so results stay locatable against
+# the earlier runs.
+# ---------------------------------------------------------------------
+boundaries:
+  # Which rule picks the analysis cells. See io.clip_to_morondava.
+  #   center    -- keep cells whose CENTRE falls inside the polygon. 29 cells,
+  #                ~20,300 km2, within 6% of the catchment's true area.
+  #   intersect -- keep cells whose 0.25 degree FOOTPRINT touches it. 51 cells,
+  #                ~35,700 km2, a 65% overshoot at this catchment size.
+  # `center` is the honest choice for a real drainage area. `intersect` was
+  # correct for the much smaller district, where the edge effect was minor.
+  clip_method: center
+  layers:
+    catchment:
+      file: Morondava_subcatchments/Morondava_subcatchments.shp
+      dissolve: true                # union the 9 sub-basins into one polygon
+      role: analysis
+      label: "Morondava catchment"
+    subcatchments:
+      # Same shapefile, NOT dissolved: the nine outlines, for context on maps.
+      file: Morondava_subcatchments/Morondava_subcatchments.shp
+      role: reference
+      label: "Sub-basins"
+    municipal:
+      # The shapefile may hold several districts, so select ours by name.
+      file: Morondava_2/Morondava_2.shp
+      name_field: shapeName
+      name_value: Morondava
+      role: reference
+      label: "Morondava district (ADM2)"
+
+# Line styling for each map reference layer, so changing a colour or a weight is
+# an edit HERE and nowhere else. The draw ORDER is fixed in plotting.py, not
+# here: coastline, then district, then sub-basins, then the catchment last and
+# heaviest, so the analysis unit is the line that reads first.
+#
+# `coastline` is not a file: it is cartopy's Natural Earth coastline at the given
+# resolution, downloaded once (~1 MB) and cached in ~/.local/share/cartopy. A
+# first run with no network draws the map without it and prints a note.
+#
+# The district is magenta, not the more natural purple, because it has to stay
+# legible over figure 09's land cover as well as over a pale rainfall map. A medium
+# purple reads as grey against saturated green and is easily mistaken for a
+# sub-basin line. Magenta appears in no land-cover class and in no colourmap used
+# here, so it cannot be confused with data.
+map_layers:
+  coastline:     {resolution: "10m", colour: "#595959", linewidth: 0.7, linestyle: "-"}
+  municipal:     {colour: "#D01C8B", linewidth: 1.2, linestyle: "--"}
+  subcatchments: {colour: "#1F4E79", linewidth: 0.6, linestyle: "-"}
+  catchment:     {colour: "#1F4E79", linewidth: 2.0, linestyle: "-"}
 
 # Event-relative analysis windows, in days from t0 (the rainfall peak).
 # Inclusive bounds. Every event metric is computed for BOTH windows.
@@ -57,10 +105,12 @@ storylines:
     t0: 2011-02-16                  # rainfall peak over Morondava (verified on-grid)
     peak_precip_mm_nominal: 218     # documented catalogue value
     # On the delivered 0.25 deg grid the Morondava peak is 197.4 mm/day (peak cell)
-    # / 168.9 (catchment mean). Re-verified against the corrected delivery, which
-    # reproduces both figures exactly -- the 218 gap is a property of the forcing,
-    # not of the soil problem that was fixed. The pipeline computes and reports the
-    # on-grid value; 218 is retained here only as the documented nominal.
+    # / 123.3 (catchment mean). The peak CELL is unchanged by the 2026-08 switch from
+    # the district to the catchment -- same cell -- while the catchment mean fell from
+    # 168.9, the larger and drier catchment averaging the storm down. Neither closes
+    # the gap to 218, which is a property of the forcing, not of the boundary or of
+    # the soil problem that was fixed. The pipeline computes and reports the on-grid
+    # value; 218 is retained here only as the documented nominal.
     phenomenon: "Tropical cyclone, Mozambique Channel"
     driving_file: Rainf.nc          # filename under paths.driving_dir
     driving_available: false        # data/old/ deleted; t0 cross-check is skipped
@@ -289,11 +339,14 @@ land_cover:
     aff_exotics: derived/land_cover_afforest_exotic.tif
     aff_indigenous: derived/land_cover_afforest_indigenous.tif
   ocean_colour: "AFC8DC"
-  # Map view for the orientation figure: [lon_min, lon_max, lat_min, lat_max].
-  # The source raster spans 11-51 E / 35-4 S -- all of southern Africa -- in which
-  # the 4 x 3 degree model domain is an unreadable speck. Framed on Madagascar and
-  # the Mozambique Channel instead, which is the scale the storyline lives at.
-  # CHANGING THIS also requires re-running the export script, which crops to it.
+  # The window `scripts/export_land_cover.py` CROPS TO, not the figure's view. The
+  # source raster spans 11-51 E / 35-4 S (all of southern Africa) and this trims it
+  # to Madagascar and the Mozambique Channel. Kept wider than the modelled domain on
+  # purpose, so the exports stay usable if the domain moves.
+  # CHANGING THIS requires re-running the export script.
+  #
+  # Figure 09 does NOT use this. It frames on the modelled domain, derived from the
+  # delivered grid by `io.model_domain_extent` so it cannot drift from the delivery.
   regional_extent: [41.0, 51.5, -26.5, -11.0]
 
 constants:

@@ -7,9 +7,18 @@ readable: a scientist should be able to change a colour or an axis label without
 reading the whole file. matplotlib is the deliverable; hvplot (in the notebook)
 is a bonus.
 
-Spatial maps use cartopy for a proper lon/lat aspect and gridlines, but do NOT
-add downloaded Natural Earth features (coastlines etc.) so figures render offline
-and headless. The Morondava polygon itself is the geographic reference.
+Spatial maps use cartopy for a proper lon/lat aspect and gridlines. Every map
+carries the same four reference layers, drawn by ``_add_boundaries``: the
+coastline, the ADM2 district, the nine sub-basins, and the catchment on top in a
+heavier line. The catchment is the analysis unit, so it is the line that should
+read first.
+
+The coastline is cartopy's Natural Earth coastline. Unlike the other three it is
+not a file in this repo: cartopy downloads it once (~1 MB at 10 m) and caches it
+in ``~/.local/share/cartopy``. That is a deliberate relaxation of this module's
+earlier offline-only rule, so it is wrapped in a try/except — a first run with no
+network prints one note and draws the map without a coastline rather than failing.
+Everything else here still works entirely offline.
 """
 from __future__ import annotations
 
@@ -21,6 +30,7 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 import numpy as np
 from matplotlib.colors import BoundaryNorm, ListedColormap
+from matplotlib.lines import Line2D
 
 
 def _save(fig, save_path):
@@ -37,8 +47,12 @@ def _save(fig, save_path):
     return fig
 
 
-def _map_axes(fig, *subplot_spec, tick_step=None):
-    """A PlateCarree axis with labelled gridlines and no downloaded features.
+def _map_axes(fig, *subplot_spec, tick_step=None, left_labels=True,
+              bottom_labels=True):
+    """A bare PlateCarree axis with labelled gridlines.
+
+    Reference layers are NOT added here: call ``_add_boundaries`` after the data is
+    drawn, so the boundaries end up on top of the pcolormesh rather than under it.
 
     ``subplot_spec`` is forwarded to ``fig.add_subplot`` — either a 3-digit int
     (e.g. ``111``) or separate ``(nrow, ncol, index)`` arguments.
@@ -46,20 +60,146 @@ def _map_axes(fig, *subplot_spec, tick_step=None):
     ``tick_step`` (degrees) forces a coarser gridline spacing. Cartopy's automatic
     locator is chosen for a full-width figure; in a narrow small-multiple panel it
     produces labels that run into each other.
+
+    ``left_labels`` / ``bottom_labels`` turn off the latitude / longitude labels for
+    a panel that is not on the figure's left or bottom edge. In a row of panels
+    sharing one view, repeating the latitudes between every pair is clutter, and the
+    repeat is what pushes the leftmost panel's labels off the figure edge.
     """
     ax = fig.add_subplot(*subplot_spec, projection=ccrs.PlateCarree())
     gl = ax.gridlines(draw_labels=True, linewidth=0.3, color="grey", alpha=0.5)
     gl.top_labels = gl.right_labels = False
+    gl.left_labels = left_labels
+    gl.bottom_labels = bottom_labels
     if tick_step is not None:
         gl.xlocator = mticker.MultipleLocator(tick_step)
         gl.ylocator = mticker.MultipleLocator(tick_step)
     return ax
 
 
-def _add_hub(ax, gdf, color="red"):
-    """Outline the Morondava hub polygon on a map axis."""
-    ax.add_geometries(gdf.geometry, crs=ccrs.PlateCarree(),
-                      facecolor="none", edgecolor=color, linewidth=1.6)
+# Draw order for the polygon layers, back to front. The catchment goes LAST so its
+# heavier line sits on top of the sub-basin outlines it is the union of; drawn
+# first it would be half-hidden by them. Any layer named here but absent from the
+# `boundaries` dict is simply skipped, so a caller may pass a subset.
+_BOUNDARY_DRAW_ORDER = ("municipal", "subcatchments", "catchment")
+
+# Fallback styling, used when no `map_layers` block is passed. config.yaml is the
+# real source of truth; this exists so the plotting functions stay usable on their
+# own (in tests, or from a scratch script) without a config.
+_DEFAULT_MAP_LAYERS = {
+    "coastline":     {"resolution": "10m", "colour": "#595959",
+                      "linewidth": 0.7, "linestyle": "-"},
+    "municipal":     {"colour": "#7B3294", "linewidth": 0.9, "linestyle": "--"},
+    "subcatchments": {"colour": "#1F4E79", "linewidth": 0.6, "linestyle": "-"},
+    "catchment":     {"colour": "#1F4E79", "linewidth": 2.0, "linestyle": "-"},
+}
+
+# Human labels for the map legend. Kept beside the draw order rather than in the
+# config, because they describe what the LINE means, not what the file is.
+_BOUNDARY_LABELS = {
+    "coastline": "Coastline",
+    "municipal": "Morondava district (ADM2)",
+    "subcatchments": "Sub-basins",
+    "catchment": "Catchment (analysis unit)",
+}
+
+# Printed at most once per session. A missing coastline is worth saying out loud,
+# but not once per figure — the PFT section alone draws 26 maps.
+_coastline_note_printed = False
+
+
+def _add_coastline(ax, style):
+    """Draw the Natural Earth coastline, or carry on without it if unavailable.
+
+    cartopy DOWNLOADS this on first use and caches it under
+    ``~/.local/share/cartopy``. On a machine with no network and a cold cache the
+    call raises, and a missing coastline must not take down a whole analysis run,
+    so we swallow the error and note it once. Returns True if it was drawn.
+    """
+    global _coastline_note_printed
+    try:
+        ax.coastlines(resolution=style.get("resolution", "10m"),
+                      color=style.get("colour", "#595959"),
+                      linewidth=style.get("linewidth", 0.7),
+                      linestyle=style.get("linestyle", "-"))
+        return True
+    except Exception as exc:  # network down, cold cache, corrupt download
+        if not _coastline_note_printed:
+            print(f"coastline not drawn ({type(exc).__name__}: {exc}). "
+                  "cartopy fetches Natural Earth on first use; every other map "
+                  "layer is local and unaffected.")
+            _coastline_note_printed = True
+        return False
+
+
+def _add_boundaries(ax, boundaries, map_layers=None, coastline=True):
+    """Draw the geographic reference layers on a map axis, back to front.
+
+    Parameters
+    ----------
+    ax : cartopy GeoAxes
+        The axis to draw on.
+    boundaries : dict
+        Layer name -> GeoDataFrame, from ``io.load_map_boundaries``. Recognised
+        names are ``municipal``, ``subcatchments`` and ``catchment``; anything else
+        is ignored, and any of them may be absent.
+    map_layers : dict, optional
+        The ``map_layers`` block of config.yaml: layer name -> {colour, linewidth,
+        linestyle}. Defaults to ``_DEFAULT_MAP_LAYERS``. Per-layer keys fall back
+        individually, so a config may override only the colour of one layer.
+    coastline : bool
+        Draw the Natural Earth coastline too. Set False for a map where it would
+        only add clutter.
+
+    Returns
+    -------
+    list of matplotlib.lines.Line2D
+        Proxy artists in draw order, for a caller that has room for a legend.
+        ``add_geometries`` returns a collection that legends badly, so we build
+        plain line proxies instead — the legend only has to convey colour, weight
+        and dash pattern.
+    """
+    styles = dict(_DEFAULT_MAP_LAYERS)
+    for name, override in (map_layers or {}).items():
+        styles[name] = {**styles.get(name, {}), **override}
+
+    handles = []
+
+    # Coastline first: it is context, so everything else draws over it.
+    if coastline and _add_coastline(ax, styles["coastline"]):
+        handles.append(_legend_line("coastline", styles["coastline"]))
+
+    for name in _BOUNDARY_DRAW_ORDER:
+        gdf = boundaries.get(name)
+        if gdf is None:
+            continue
+        style = styles[name]
+        ax.add_geometries(
+            gdf.geometry, crs=ccrs.PlateCarree(), facecolor="none",
+            edgecolor=style["colour"], linewidth=style["linewidth"],
+            linestyle=style["linestyle"],
+        )
+        handles.append(_legend_line(name, style))
+
+    return handles
+
+
+def _legend_line(name, style):
+    """A proxy artist matching one boundary layer's line, labelled for a legend."""
+    return Line2D([], [], color=style["colour"], linewidth=style["linewidth"],
+                  linestyle=style["linestyle"], label=_BOUNDARY_LABELS[name])
+
+
+def _add_boundary_legend(ax, handles):
+    """Put the boundary legend inside a single-panel map, bottom left.
+
+    Only for single-panel figures. On the small-multiple maps the panels already
+    carry a colourbar or a land-cover legend, and repeating this on all 26 PFT
+    figures would be noise; the notebook states the convention once instead.
+    """
+    if handles:
+        ax.legend(handles=handles, loc="lower left", fontsize=7,
+                  framealpha=0.85, borderpad=0.4)
 
 
 def _layout_map_grid(fig, mesh, colorbar_label, nrow=1):
@@ -119,15 +259,18 @@ def _set_extent_from(ax, field, margin=0.15):
 # ---------------------------------------------------------------------------
 # 1. Boundary-over-grid sanity map
 # ---------------------------------------------------------------------------
-def plot_boundary_over_grid(field2d, gdf, save_path=None,
-                            title="Morondava hub over the model grid",
-                            cmap="viridis"):
-    """Show a 2-D field with the hub polygon overlaid — a clip sanity check.
+def plot_boundary_over_grid(field2d, boundaries, save_path=None,
+                            title="Morondava catchment over the model grid",
+                            cmap="viridis", map_layers=None):
+    """Show a 2-D field with every boundary layer overlaid — a clip sanity check.
 
     ``field2d`` is a 2-D DataArray with 2-D ``latitude``/``longitude`` coords
     (e.g. rainfall on t0, clipped or a local subset). Cells are drawn with
     ``shading="nearest"`` so each grid box is visible, and cell edges are outlined
-    so you can count which boxes fall inside the polygon.
+    so you can count which boxes fall inside the catchment.
+
+    ``boundaries`` is the dict from ``io.load_map_boundaries``. This figure carries
+    the boundary legend, so it is where a reader learns what each line means.
     """
     fig = plt.figure(figsize=(7.5, 6))
     ax = _map_axes(fig, 111)
@@ -136,7 +279,7 @@ def plot_boundary_over_grid(field2d, gdf, save_path=None,
         transform=ccrs.PlateCarree(), shading="nearest", cmap=cmap,
         edgecolors="white", linewidth=0.3,
     )
-    _add_hub(ax, gdf)
+    _add_boundary_legend(ax, _add_boundaries(ax, boundaries, map_layers))
     _set_extent_from(ax, field2d)
     _layout_map_grid(fig, mesh,
                      f"{field2d.attrs.get('long_name', field2d.name)} "
@@ -180,12 +323,15 @@ def plot_event_timeseries(panels, save_path=None,
 # ---------------------------------------------------------------------------
 # 3. Spatial change map (scenario minus baseline)
 # ---------------------------------------------------------------------------
-def plot_spatial_change_map(change_field, gdf, save_path=None, title=None,
-                            cmap="RdBu_r", units=""):
-    """Map a (scenario - baseline) field over the hub with a diverging colour scale.
+def plot_spatial_change_map(change_field, boundaries, save_path=None, title=None,
+                            cmap="RdBu_r", units="", map_layers=None):
+    """Map a (scenario - baseline) field with a diverging colour scale.
 
     The colour scale is symmetric about zero so increases and decreases are
-    comparable. ``change_field`` is a 2-D DataArray (dims y, x) with 2-D lat/lon.
+    comparable. ``change_field`` is a 2-D DataArray (dims y, x) with 2-D lat/lon,
+    usually the full delivered domain rather than the clip — the response does not
+    stop at the catchment boundary, and seeing that is the point of the figure.
+    Carries the boundary legend, since it is read standalone.
     """
     fig = plt.figure(figsize=(7.5, 6))
     ax = _map_axes(fig, 111)
@@ -195,7 +341,7 @@ def plot_spatial_change_map(change_field, gdf, save_path=None, title=None,
         transform=ccrs.PlateCarree(), shading="nearest", cmap=cmap,
         vmin=-vmax, vmax=vmax,
     )
-    _add_hub(ax, gdf, color="black")
+    _add_boundary_legend(ax, _add_boundaries(ax, boundaries, map_layers))
     _set_extent_from(ax, change_field)
     _layout_map_grid(fig, mesh, f"change [{units}]")
     # See plot_boundary_over_grid: an axes-level title never renders on GeoAxes.
@@ -351,8 +497,9 @@ def plot_historical_context(series, storyline_value=None, save_path=None,
 _CATEGORY_COLORS = ["#E69F00", "#56B4E9", "#999999", "#009E73", "#CC79A7"]
 
 
-def plot_categorical_maps(fields_by_title, category_labels, gdf, save_path=None,
-                          title=None, colors=None):
+def plot_categorical_maps(fields_by_title, category_labels, boundaries,
+                          save_path=None, title=None, colors=None,
+                          map_layers=None):
     """Small-multiples of INTEGER-CODED fields sharing one discrete legend.
 
     Unlike the continuous maps above, this is for fields whose values are class
@@ -367,8 +514,9 @@ def plot_categorical_maps(fields_by_title, category_labels, gdf, save_path=None,
         ``latitude``/``longitude`` coordinates. One panel per entry.
     category_labels : list of str
         Label for each code, in code order. ``category_labels[2]`` names code 2.
-    gdf : geopandas.GeoDataFrame
-        The Morondava hub, outlined on every panel for geographic reference.
+    boundaries : dict
+        Layer name -> GeoDataFrame (``io.load_map_boundaries``), outlined on every
+        panel for geographic reference.
     colors : list of str, optional
         One colour per category; defaults to a colour-blind-safe palette.
 
@@ -394,7 +542,7 @@ def plot_categorical_maps(fields_by_title, category_labels, gdf, save_path=None,
         ax.pcolormesh(field["longitude"], field["latitude"], field,
                       transform=ccrs.PlateCarree(), shading="nearest",
                       cmap=cmap, norm=norm)
-        _add_hub(ax, gdf, color="black")
+        _add_boundaries(ax, boundaries, map_layers)
         _set_extent_from(ax, field)
         ax.set_title(panel_title, fontsize=10)
 
@@ -430,51 +578,50 @@ def plot_categorical_maps(fields_by_title, category_labels, gdf, save_path=None,
 
 
 # ---------------------------------------------------------------------------
-# 5d. Regional orientation map: land cover + modelled change
+# 5d. Land cover by scenario, over the modelled domain
 # ---------------------------------------------------------------------------
-def plot_regional_land_cover_and_change(
-        land_cover, classes, change_fields, gdf,
-        save_path=None, title=None, units="mm/day", ocean_color="#AFC8DC",
-        land_cover_label="Land cover", backdrop_alpha=0.45,
-        change_cmap="RdBu_r", extent=None):
-    """Regional land cover, with each scenario's modelled change drawn over it.
+def plot_land_cover_by_scenario(
+        land_cover_by_scenario, classes, boundaries,
+        save_path=None, title=None, ocean_color="#AFC8DC",
+        extent=None, map_layers=None):
+    """One panel per scenario, each showing THAT scenario's own land cover.
 
-    The orientation figure: it answers "where is this catchment, what is the
-    landscape around it, and where does the model say the runoff changes?" in one
-    view. The leftmost panel is the land cover at full strength with its legend;
-    each remaining panel repeats it faded as a backdrop and draws one scenario's
-    change field over the model domain. The hub polygon is outlined on every panel.
+    The orientation figure: it answers "what is the landscape each scenario
+    represents, and where is the catchment in it?". Deliberately carries NO model
+    output — no runoff, no rainfall, no change field. The modelled response is in
+    ``03_change_*.png``; mixing the two put a 0.25 degree field over a ~1 km one and
+    invited the eye to read a correspondence at a resolution neither supports.
+
+    Every scenario shares one code -> colour lookup, which is only valid because
+    ``scripts/export_land_cover.py`` remaps them all onto one scheme at export time.
+    Inside the geodatabase each raster numbers its own classes alphabetically, so
+    code 2 means different things in different scenarios. Never colour the raw
+    geodatabase codes with a single palette.
 
     Parameters
     ----------
-    land_cover : xarray.DataArray
-        2-D array of class codes with ``latitude``/``longitude`` coordinates;
-        ``0`` = no data (ocean). See ``io.open_land_cover_map``.
+    land_cover_by_scenario : dict
+        Scenario label -> 2-D DataArray of class codes with ``latitude``/
+        ``longitude`` coordinates; ``0`` = no data (ocean). See
+        ``io.open_land_cover_map``. One panel each, in insertion order.
     classes : pandas.DataFrame
         Columns ``code``, ``class_name``, ``colour`` (hex RGB). See
-        ``io.load_land_cover_classes``. Only classes actually PRESENT in this map
-        get a legend entry — the table covers every scenario, so listing all of
-        them would fill the legend with classes that are not on the page.
-    change_fields : dict
-        Scenario label -> 2-D DataArray of change (e.g. scenario minus baseline
-        peak runoff), on the model grid. Drawn opaque over the backdrop, on a
-        diverging scale shared across ALL panels so scenarios are comparable.
-        Pass an empty dict for a land-cover-only figure.
-    gdf : geopandas.GeoDataFrame
-        The hub polygon, outlined on every panel.
-    backdrop_alpha : float
-        Opacity of the land cover behind a change field. Low enough that the data
-        reads first, high enough to keep the coastline legible.
+        ``io.load_land_cover_classes``.
+    boundaries : dict
+        Layer name -> GeoDataFrame (``io.load_map_boundaries``), outlined on every
+        panel.
     extent : sequence of float, optional
-        Map view as ``[lon_min, lon_max, lat_min, lat_max]``, shared by every
-        panel. Without it the panels frame on the whole land-cover raster.
+        Map view as ``[lon_min, lon_max, lat_min, lat_max]``, shared by every panel
+        so the scenarios are directly comparable. Pass the modelled domain
+        (``io.model_domain_extent``); without it each panel frames on its own
+        raster, which is the whole of Madagascar and far wider than the model runs.
 
     Returns
     -------
     matplotlib.figure.Figure
     """
-    labels = list(change_fields)
-    n_panels = 1 + len(labels)
+    labels = list(land_cover_by_scenario)
+    n_panels = len(labels)
 
     # Build a colour lookup indexed BY CODE, so slot k is the colour of code k and
     # the colormap can be indexed with the raw raster values. Slot 0 is no-data.
@@ -485,75 +632,94 @@ def plot_regional_land_cover_and_change(
     cmap = ListedColormap(colors)
     # Boundaries on the half-integers so code k lands squarely in the k-th band.
     norm = BoundaryNorm(np.arange(-0.5, highest_code + 1.5), len(colors))
-    dominant_types = land_cover      # keep the drawing code below one clear name
 
-    # A single symmetric scale across every scenario — panels are only comparable
-    # if they share it, and symmetric so an increase and a decrease read equally.
-    if labels:
-        change_max = max(float(np.nanmax(np.abs(f))) for f in change_fields.values())
-        change_max = change_max or 1.0
+    # The legend is built before the figure because its HEIGHT decides the figure's.
+    # Legend covers the union of classes present across ALL panels, not just the
+    # first. A class that restoration removes still gets an entry, so a reader can
+    # see it is absent from one panel rather than wondering what the colour was.
+    # The class table spans every scenario (27 classes) and a given view uses ~14,
+    # so listing all of them would imply classes that are not on the page.
+    code_to_name = dict(zip(classes["code"].astype(int), classes["class_name"]))
+    present = set()
+    for field in land_cover_by_scenario.values():
+        present.update(int(v) for v in np.unique(field) if v > 0)
+    present = sorted(present)
+    handles = [mpatches.Patch(facecolor=colors[code], edgecolor="black",
+                              linewidth=0.4, label=code_to_name.get(code, f"code {code}"))
+               for code in present]
+
+    # Wrap at three panels a row. The pilot has three land covers, the full
+    # experiment will have five, and five 4:3 maps in a row is a figure no one can
+    # read. Deliberately the same rule as the PFT map functions.
+    ncol = min(3, n_panels)
+    nrow = int(np.ceil(n_panels / ncol))
 
     # Size the panels to the MAP's aspect ratio so a tall region does not get
-    # squashed into a square axis (Madagascar is far taller than it is wide).
+    # squashed into a square axis.
     if extent is not None:
         lon_span, lat_span = extent[1] - extent[0], extent[3] - extent[2]
     else:
-        lon_span = float(dominant_types["longitude"].max() - dominant_types["longitude"].min())
-        lat_span = float(dominant_types["latitude"].max() - dominant_types["latitude"].min())
-    panel_height = 6.4
+        first = land_cover_by_scenario[labels[0]]
+        lon_span = float(first["longitude"].max() - first["longitude"].min())
+        lat_span = float(first["latitude"].max() - first["latitude"].min())
+    panel_height = 5.0
     panel_width = max(2.6, panel_height * lon_span / max(lat_span, 1e-6))
 
-    fig_width, fig_height = panel_width * n_panels, panel_height
+    # Add the legend's height to the FIGURE rather than letting it eat the panels'.
+    # Constrained layout shrinks the axes to make room for an "outside" legend, and
+    # a cartopy axis at fixed aspect loses width as well as height when it shrinks —
+    # so a tall legend leaves the maps stranded in white space. Two entries per row
+    # at ~0.17 inch, plus padding for the suptitle.
+    #
+    # The legend also carries the boundary lines, so count those rows too. One entry
+    # per drawn polygon layer plus the coastline; if the coastline fails offline we
+    # over-reserve by one row, which is invisible.
+    n_legend_entries = len(handles) + 1 + sum(
+        1 for name in _BOUNDARY_DRAW_ORDER if name in boundaries)
+    legend_inches = 0.17 * int(np.ceil(n_legend_entries / 2)) + 0.6
+
+    fig_width = panel_width * ncol
+    fig_height = panel_height * nrow + legend_inches
     fig = plt.figure(figsize=(fig_width, fig_height), layout="constrained")
 
-    for i in range(n_panels):
-        ax = _map_axes(fig, 1, n_panels, i + 1, tick_step=3)
-        is_land_cover_panel = (i == 0)
+    # Gridline spacing scales with the view: a few degrees needs 1-degree ticks,
+    # where a Madagascar-wide view needs 3. Chosen from the span so the figure stays
+    # legible if the domain or the delivery changes.
+    tick_step = 1 if lon_span <= 6 else 3
+
+    # Collected from the last panel drawn; every panel gets the same layers, and an
+    # empty figure (no scenarios) leaves the legend with classes only.
+    boundary_handles = []
+
+    for i, label in enumerate(labels):
+        # Latitudes on the left column only, longitudes on the bottom row only. All
+        # panels share one view, so repeating them is clutter, and the repeats are
+        # what push the leftmost panel's labels off the edge of the figure.
+        ax = _map_axes(fig, nrow, ncol, i + 1, tick_step=tick_step,
+                       left_labels=(i % ncol == 0),
+                       bottom_labels=(i >= (nrow - 1) * ncol))
         ax.pcolormesh(
-            dominant_types["longitude"], dominant_types["latitude"], dominant_types,
+            land_cover_by_scenario[label]["longitude"],
+            land_cover_by_scenario[label]["latitude"],
+            land_cover_by_scenario[label],
             transform=ccrs.PlateCarree(), shading="nearest", cmap=cmap, norm=norm,
-            alpha=1.0 if is_land_cover_panel else backdrop_alpha,
         )
-        if is_land_cover_panel:
-            panel_title = land_cover_label
-        else:
-            field = change_fields[labels[i - 1]]
-            mesh = ax.pcolormesh(
-                field["longitude"], field["latitude"], field,
-                transform=ccrs.PlateCarree(), shading="nearest", cmap=change_cmap,
-                vmin=-change_max, vmax=change_max,
-            )
-            panel_title = labels[i - 1]
-        _add_hub(ax, gdf, color="black")
-        # Every panel shares one view, so the hub stays in the same geographic
-        # context rather than each panel zooming to its own data.
+        boundary_handles = _add_boundaries(ax, boundaries, map_layers)
+        # Every panel shares one view, so the catchment stays in the same place and
+        # the scenarios can be compared cell for cell.
         if extent is not None:
             ax.set_extent(list(extent), crs=ccrs.PlateCarree())
         else:
-            _set_extent_from(ax, dominant_types, margin=0.0)
+            _set_extent_from(ax, land_cover_by_scenario[label], margin=0.0)
         # Panel labels are drawn INSIDE the axes rather than with ax.set_title().
         # A cartopy GeoAxes at a fixed aspect inside a constrained layout reports
         # no usable title position (the title artist ends up with a NaN bounding
         # box) and the title silently never renders — no error, just a missing
-        # label. Placing the text in axes coordinates sidesteps that entirely, and
-        # the top of this view is open ocean, so nothing is obscured.
-        ax.text(0.5, 0.985, panel_title, transform=ax.transAxes,
+        # label. Placing the text in axes coordinates sidesteps that entirely.
+        ax.text(0.5, 0.985, label, transform=ax.transAxes,
                 ha="center", va="top", fontsize=10,
                 bbox=dict(boxstyle="round,pad=0.3", facecolor="white",
                           edgecolor="none", alpha=0.75))
-
-    if labels:
-        fig.colorbar(mesh, ax=fig.axes, shrink=0.55, pad=0.02,
-                     label=f"change vs baseline [{units}]")
-
-    # Legend only for the classes that actually occur. The class table spans every
-    # scenario (27 classes), of which a given map uses ~14; listing the absent ones
-    # would make the legend harder to read and imply they are on the page.
-    code_to_name = dict(zip(classes["code"].astype(int), classes["class_name"]))
-    present = sorted(int(v) for v in np.unique(dominant_types) if v > 0)
-    handles = [mpatches.Patch(facecolor=colors[code], edgecolor="black",
-                              linewidth=0.4, label=code_to_name.get(code, f"code {code}"))
-               for code in present]
 
     # `loc="outside lower center"` makes constrained layout RESERVE room for the
     # legend and shrink the axes to fit. Do not go back to reserving margins by
@@ -564,13 +730,18 @@ def plot_regional_land_cover_and_change(
     # Two columns, not more: UNLCCS class names are long ("Mosaic natural
     # vegetation (Tree, shrub, herbaceous cover) (>50%) / cropland (<50%)") and a
     # wider legend simply runs off both edges of the figure.
-    # Extra vertical padding before the legend. Cartopy draws its gridline labels
-    # OUTSIDE the axes bounding box, so constrained layout does not know they are
-    # there and butts the legend straight up against the longitude labels.
-    # h_pad is safe to set here; `rect` is not (see the panel-label note above).
-    fig.get_layout_engine().set(h_pad=0.12)
-    fig.legend(handles=handles, loc="outside lower center", ncol=2,
-               frameon=False, fontsize=7.5)
+    # Extra padding around the axes. Cartopy draws its gridline labels OUTSIDE the
+    # axes bounding box, so constrained layout does not know they are there: without
+    # h_pad it butts the legend against the longitude labels, and without w_pad the
+    # leftmost panel's latitude labels are clipped off the figure edge.
+    # Both are safe to set here; `rect` is not (see the panel-label note above).
+    fig.get_layout_engine().set(h_pad=0.12, w_pad=0.40)
+
+    # Boundary lines share the class legend. This figure is read standalone, so a
+    # reader needs to know what the outlines are without going back to figure 00.
+    # Appended after the classes so the two groups stay visually separate.
+    fig.legend(handles=handles + boundary_handles, loc="outside lower center",
+               ncol=2, frameon=False, fontsize=7.5)
     if title:
         fig.suptitle(title)
     return _save(fig, save_path)
@@ -579,13 +750,16 @@ def plot_regional_land_cover_and_change(
 # ---------------------------------------------------------------------------
 # 6. PFT / land-cover fraction maps
 # ---------------------------------------------------------------------------
-def plot_pft_fraction_maps(fields_by_scenario, gdf, save_path=None,
-                           title="Land-cover fraction by scenario", cmap="YlGn"):
+def plot_pft_fraction_maps(fields_by_scenario, boundaries, save_path=None,
+                           title="Land-cover fraction by scenario", cmap="YlGn",
+                           map_layers=None):
     """Small-multiples of a surface-type fraction field, one map per scenario.
 
     ``fields_by_scenario`` maps a scenario label to a 2-D fraction DataArray (0-1)
     with 2-D lat/lon. All panels share one 0-1 colour scale so scenarios are
-    directly comparable.
+    directly comparable. ``boundaries`` is the dict from
+    ``io.load_map_boundaries``; the panels are too small for a boundary legend, so
+    the notebook states the line convention once instead.
     """
     labels = list(fields_by_scenario)
     ncol = min(3, len(labels))
@@ -599,7 +773,7 @@ def plot_pft_fraction_maps(fields_by_scenario, gdf, save_path=None,
         mesh = ax.pcolormesh(field["longitude"], field["latitude"], field,
                              transform=ccrs.PlateCarree(), shading="nearest",
                              cmap=cmap, vmin=0, vmax=1)
-        _add_hub(ax, gdf, color="black")
+        _add_boundaries(ax, boundaries, map_layers)
         _set_extent_from(ax, field)
         # Panel label via ax.text, NOT ax.set_title: on a cartopy GeoAxes the title
         # artist gets a NaN bounding box and never renders, silently leaving the
@@ -613,9 +787,9 @@ def plot_pft_fraction_maps(fields_by_scenario, gdf, save_path=None,
 # ---------------------------------------------------------------------------
 # 10. PFT fraction CHANGE maps (scenario minus baseline)
 # ---------------------------------------------------------------------------
-def plot_pft_fraction_change_maps(changes_by_scenario, gdf, save_path=None,
+def plot_pft_fraction_change_maps(changes_by_scenario, boundaries, save_path=None,
                                   title="Land-cover fraction change vs baseline",
-                                  cmap="BrBG"):
+                                  cmap="BrBG", map_layers=None):
     """Small-multiples of a surface-type fraction DIFFERENCE, one map per scenario.
 
     ``changes_by_scenario`` maps a scenario label to a 2-D DataArray of
@@ -643,7 +817,7 @@ def plot_pft_fraction_change_maps(changes_by_scenario, gdf, save_path=None,
         mesh = ax.pcolormesh(field["longitude"], field["latitude"], field,
                              transform=ccrs.PlateCarree(), shading="nearest",
                              cmap=cmap, vmin=-vmax, vmax=vmax)
-        _add_hub(ax, gdf, color="black")
+        _add_boundaries(ax, boundaries, map_layers)
         _set_extent_from(ax, field)
         _panel_label(ax, label)
     _layout_map_grid(fig, mesh, "fraction change vs baseline", nrow=nrow)

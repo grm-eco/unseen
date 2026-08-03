@@ -11,7 +11,8 @@ import xarray as xr
 
 from src.io import (load_config, _validate_config, _mask_missing_data_sentinel,
                     _normalise_time_to_period_start, available_scenarios,
-                    available_historical_runs, open_lsm)
+                    available_historical_runs, open_lsm, load_boundary,
+                    load_map_boundaries, analysis_boundary_name)
 from src.events import add_days_from_t0, select_window, find_rainfall_peak
 from src import metrics
 
@@ -27,15 +28,26 @@ def _series(values, days):
 
 
 @pytest.fixture
-def morondava_boundary():
-    """A stand-in hub polygon, so map tests do not depend on the shapefile."""
+def morondava_boundaries():
+    """Stand-in boundary layers, so map tests do not depend on the shapefiles.
+
+    Mirrors the real structure: two sub-basins, their union as the catchment, and
+    a district that overlaps but does not coincide with either.
+    """
     import geopandas as gpd
     import shapely
-    return gpd.GeoDataFrame(
-        {"shapeName": ["Morondava"]},
-        geometry=[shapely.box(43.9, -21.1, 44.8, -19.9)],
-        crs="EPSG:4326",
-    )
+
+    west = shapely.box(43.5, -21.5, 44.5, -19.7)
+    east = shapely.box(44.5, -21.5, 45.5, -19.7)
+    return {
+        "catchment": gpd.GeoDataFrame(
+            geometry=[shapely.union_all([west, east])], crs="EPSG:4326"),
+        "subcatchments": gpd.GeoDataFrame(
+            {"HYBAS_ID": [1, 2]}, geometry=[west, east], crs="EPSG:4326"),
+        "municipal": gpd.GeoDataFrame(
+            {"shapeName": ["Morondava"]},
+            geometry=[shapely.box(43.9, -21.1, 44.8, -19.9)], crs="EPSG:4326"),
+    }
 
 
 def _monthly_series(values, start="1980-01-01"):
@@ -117,6 +129,105 @@ def test_validation_rejects_unknown_dump_sensitivity_scenario():
     cfg["dump_sensitivity"][0]["scenario_id"] = "not_a_scenario"
     with pytest.raises(ValueError, match="not a known scenario id"):
         _validate_config(cfg)
+
+
+# --- boundaries -----------------------------------------------------------
+def test_exactly_one_boundary_layer_is_the_analysis_unit():
+    """Which polygon the numbers are computed over must be unambiguous."""
+    cfg = load_config()
+    roles = [layer.get("role") for layer in cfg["boundaries"]["layers"].values()]
+    assert roles.count("analysis") == 1
+    assert analysis_boundary_name(cfg) == "catchment"
+
+
+def test_validation_rejects_two_analysis_boundaries():
+    cfg = load_config()
+    cfg["boundaries"]["layers"]["municipal"]["role"] = "analysis"
+    with pytest.raises(ValueError, match="role: analysis"):
+        _validate_config(cfg)
+
+
+def test_validation_rejects_unknown_clip_method():
+    """A typo here would change every reported number without failing."""
+    cfg = load_config()
+    cfg["boundaries"]["clip_method"] = "all_touched"
+    with pytest.raises(ValueError, match="clip_method"):
+        _validate_config(cfg)
+
+
+def test_dissolve_merges_features_without_losing_area():
+    """The catchment is the union of the sub-basins, and loses none of them."""
+    cfg = load_config()
+    path = cfg["boundaries"]["layers"]["subcatchments"]["path"]
+
+    parts = load_boundary(path)
+    whole = load_boundary(path, dissolve=True).geometry.iloc[0]
+
+    assert len(parts) > 1, "expected several sub-basins to merge"
+    # Not `whole.covers(part)`: on shared boundaries that predicate is defeated by
+    # floating-point vertex mismatch and returns False for a perfectly good union.
+    # Zero difference AREA is the claim that actually matters.
+    for part in parts.geometry:
+        assert part.difference(whole).area == 0.0
+
+    # Square degrees, via shapely rather than GeoSeries.area, which warns about a
+    # geographic CRS. Fine for a conservation check: we compare the union against
+    # its own parts, we do not report an area.
+    assert whole.area == pytest.approx(
+        sum(geom.area for geom in parts.geometry), rel=1e-3)
+
+
+def test_dissolve_fills_the_sliver_gaps_between_sub_basins():
+    """Adjacent HydroBASINS polygons do not share edges exactly, leaving holes.
+
+    Unrepaired, the union carries 63 hairline interior rings. They are far too
+    small to change which grid cells are selected today, but they clutter every map
+    and a larger one in a future delivery could exclude a cell centre. Filling them
+    is a documented repair, so this locks in both the repair and its reporting.
+    """
+    cfg = load_config()
+    path = cfg["boundaries"]["layers"]["subcatchments"]["path"]
+    whole = load_boundary(path, dissolve=True)
+
+    assert whole.attrs["sliver_holes_filled"] > 0, "expected slivers to repair"
+    assert len(whole.geometry.iloc[0].interiors) == 0
+
+
+def test_dissolve_keeps_a_hole_too_big_to_be_a_sliver():
+    """A real interior feature must survive; only topology noise is filled."""
+    import geopandas as gpd
+    import shapely
+    from src.io import _fill_sliver_holes, _MAX_SLIVER_AREA_DEG2
+
+    side = 4 * _MAX_SLIVER_AREA_DEG2 ** 0.5      # a hole well above the threshold
+    with_hole = shapely.Polygon(
+        shapely.box(0, 0, 1, 1).exterior,
+        [shapely.box(0.4, 0.4, 0.4 + side, 0.4 + side).exterior])
+
+    filled, n = _fill_sliver_holes(with_hole)
+    assert n == 0
+    assert len(filled.interiors) == 1
+    assert isinstance(gpd.GeoDataFrame(geometry=[filled]), gpd.GeoDataFrame)
+
+
+def test_load_map_boundaries_returns_every_configured_layer():
+    cfg = load_config()
+    boundaries = load_map_boundaries(cfg)
+    assert set(boundaries) == set(cfg["boundaries"]["layers"])
+    # The name filter on the district must actually select, not pass everything.
+    assert len(boundaries["municipal"]) == 1
+    assert boundaries["municipal"].iloc[0]["shapeName"] == "Morondava"
+    # Same file, different reduction: one catchment, several sub-basins.
+    assert len(boundaries["catchment"]) == 1
+    assert len(boundaries["subcatchments"]) > 1
+
+
+def test_missing_boundary_feature_fails_loudly():
+    """An empty selection would clip to zero cells and surface much later."""
+    cfg = load_config()
+    path = cfg["boundaries"]["layers"]["municipal"]["path"]
+    with pytest.raises(ValueError, match="no boundary feature"):
+        load_boundary(path, name_field="shapeName", name_value="Nowhere")
 
 
 def test_decompose_land_cover_effect_parts_sum_to_the_total():
@@ -444,13 +555,174 @@ def _categorical_field(values):
                                 "longitude": (("y", "x"), lon)})
 
 
-def test_categorical_maps_render_one_panel_per_field(morondava_boundary):
+def test_model_domain_extent_is_cell_edges_not_centres():
+    """A map framed on it must show whole grid boxes, not half-clipped ones."""
+    from src.io import model_domain_extent
+    lon, lat = np.meshgrid(np.array([43.0, 43.25, 43.5]),
+                           np.array([-21.0, -20.75]))
+    grid = xr.DataArray(np.zeros(lon.shape), dims=("y", "x"),
+                        coords={"latitude": (("y", "x"), lat),
+                                "longitude": (("y", "x"), lon)})
+
+    # Half a 0.25 degree cell beyond the outermost centres, on all four sides.
+    assert model_domain_extent(grid) == pytest.approx(
+        [42.875, 43.625, -21.125, -20.625])
+    # The margin widens it symmetrically.
+    assert model_domain_extent(grid, margin=0.5) == pytest.approx(
+        [42.375, 44.125, -21.625, -20.125])
+
+
+def _land_cover_field(values, lon0=43.0, lat0=-21.0, step=0.5):
+    """A 2-D categorical raster with the 1-D lat/lon io.open_land_cover_map gives."""
+    values = np.asarray(values, dtype="uint8")
+    ny, nx = values.shape
+    return xr.DataArray(
+        values, dims=("latitude", "longitude"),
+        coords={"latitude": lat0 + step * np.arange(ny),
+                "longitude": lon0 + step * np.arange(nx)})
+
+
+@pytest.fixture
+def land_cover_classes():
+    """A three-class stand-in for data/derived/land_cover_classes.csv."""
+    return pd.DataFrame({
+        "code": [1, 2, 3],
+        "class_name": ["Grassland", "Tree cover", "Bare areas"],
+        "colour": ["FFB432", "006400", "FFF5D7"],
+    })
+
+
+def test_land_cover_panels_one_per_scenario(morondava_boundaries,
+                                            land_cover_classes):
+    """One panel per scenario, each drawing that scenario's OWN raster."""
+    from src import plotting
+    fields = {"degraded": _land_cover_field([[1, 1], [1, 2]]),
+              "restored": _land_cover_field([[2, 2], [1, 2]]),
+              "multi-use": _land_cover_field([[1, 2], [3, 2]])}
+    fig = plotting.plot_land_cover_by_scenario(
+        fields, land_cover_classes, morondava_boundaries)
+    assert len(fig.axes) == 3, "expected one map axis per scenario"
+
+
+def test_land_cover_legend_covers_the_union_across_panels(morondava_boundaries,
+                                                          land_cover_classes):
+    """A class only one scenario has must still be in the legend.
+
+    Otherwise a reader cannot tell whether a colour is absent from a panel or was
+    never in the figure. Code 3 appears in the third panel only.
+    """
+    from src import plotting
+    fields = {"degraded": _land_cover_field([[1, 1], [1, 1]]),
+              "restored": _land_cover_field([[2, 2], [2, 2]]),
+              "multi-use": _land_cover_field([[3, 3], [3, 3]])}
+    fig = plotting.plot_land_cover_by_scenario(
+        fields, land_cover_classes, morondava_boundaries)
+    labels = [t.get_text() for t in fig.legends[0].get_texts()]
+
+    # Classes first, in code order, then the boundary lines. The figure is read
+    # standalone, so the outlines have to be identifiable from it alone.
+    assert labels[:3] == ["Grassland", "Tree cover", "Bare areas"]
+    assert "Catchment (analysis unit)" in labels[3:]
+    assert "Morondava district (ADM2)" in labels[3:]
+
+
+def test_land_cover_carries_no_model_data(morondava_boundaries,
+                                          land_cover_classes):
+    """This figure is land cover only: no colourbar, because no model field.
+
+    Regression guard on the 2026-08-03 change. The runoff change field moved to
+    03_change_*.png; drawing a 0.25 degree field over a ~1 km land-cover map
+    invited a cell-by-cell reading neither resolution supports.
+    """
+    from src import plotting
+    fields = {"degraded": _land_cover_field([[1, 2], [2, 1]])}
+    fig = plotting.plot_land_cover_by_scenario(
+        fields, land_cover_classes, morondava_boundaries)
+    # A colorbar would add a second axes to a one-panel figure.
+    assert len(fig.axes) == 1
+
+
+def test_land_cover_panels_share_one_extent(morondava_boundaries,
+                                            land_cover_classes):
+    """Panels are only comparable if they show the same ground."""
+    from src import plotting
+    fields = {"a": _land_cover_field([[1, 2], [2, 1]]),
+              "b": _land_cover_field([[2, 1], [1, 2]], lon0=48.0)}
+    extent = [43.0, 44.0, -21.0, -20.0]
+    fig = plotting.plot_land_cover_by_scenario(
+        fields, land_cover_classes, morondava_boundaries, extent=extent)
+    for ax in fig.axes:
+        assert list(ax.get_extent(crs=ax.projection)) == pytest.approx(extent)
+
+
+def _blank_map_axes():
+    """One bare cartopy axis, for testing what _add_boundaries draws on it."""
+    import matplotlib.pyplot as plt
+    from src import plotting
+    fig = plt.figure()
+    return fig, plotting._map_axes(fig, 111)
+
+
+def test_add_boundaries_draws_every_layer_in_order(morondava_boundaries):
+    """One artist per layer, catchment last so it sits on top of the sub-basins."""
+    from src import plotting
+    _, ax = _blank_map_axes()
+
+    # Coastline off: it is a cartopy feature artist, not a geometry collection, and
+    # it needs a network on a cold cache. The polygon layers are what this asserts.
+    handles = plotting._add_boundaries(ax, morondava_boundaries, coastline=False)
+
+    assert [h.get_label() for h in handles] == [
+        "Morondava district (ADM2)", "Sub-basins", "Catchment (analysis unit)"
+    ], "draw order must put the catchment last"
+    assert len(ax.collections) == 3, "expected one geometry collection per layer"
+
+
+def test_catchment_line_is_heavier_than_the_subcatchment_lines(morondava_boundaries):
+    """The analysis unit must be the line that reads first. Asserted, not assumed."""
+    from src import plotting
+    _, ax = _blank_map_axes()
+    handles = plotting._add_boundaries(ax, morondava_boundaries, coastline=False)
+    by_label = {h.get_label(): h for h in handles}
+
+    assert (by_label["Catchment (analysis unit)"].get_linewidth()
+            > by_label["Sub-basins"].get_linewidth())
+    # And the config's weights, not just the defaults, must survive the round trip.
+    cfg = load_config()
+    assert (by_label["Catchment (analysis unit)"].get_linewidth()
+            == pytest.approx(cfg["map_layers"]["catchment"]["linewidth"]))
+
+
+def test_add_boundaries_honours_config_styling(morondava_boundaries):
+    """A colour change in config.yaml must reach the figure."""
+    from src import plotting
+    _, ax = _blank_map_axes()
+    handles = plotting._add_boundaries(
+        ax, morondava_boundaries, {"catchment": {"colour": "#FF0000"}},
+        coastline=False)
+    catchment = next(h for h in handles
+                     if h.get_label() == "Catchment (analysis unit)")
+    assert catchment.get_color() == "#FF0000"
+    # Overriding one key must not wipe the rest of that layer's style.
+    assert catchment.get_linewidth() > 0
+
+
+def test_add_boundaries_tolerates_a_missing_layer(morondava_boundaries):
+    """A caller may pass a subset; absent layers are skipped, not an error."""
+    from src import plotting
+    _, ax = _blank_map_axes()
+    only_catchment = {"catchment": morondava_boundaries["catchment"]}
+    handles = plotting._add_boundaries(ax, only_catchment, coastline=False)
+    assert [h.get_label() for h in handles] == ["Catchment (analysis unit)"]
+
+
+def test_categorical_maps_render_one_panel_per_field(morondava_boundaries):
     """One panel per field, plus a legend entry per category."""
     from src import plotting
     fields = {"domain": _categorical_field([[0, 1], [2, 0]]),
               "zoom": _categorical_field([[0, 0], [0, 0]])}
     fig = plotting.plot_categorical_maps(
-        fields, ["unset", "zero", "usable"], morondava_boundary)
+        fields, ["unset", "zero", "usable"], morondava_boundaries)
     assert len(fig.axes) == 2, "expected one map axis per field"
     assert len(fig.legends) == 1
     assert [t.get_text() for t in fig.legends[0].get_texts()] == [
@@ -458,7 +730,7 @@ def test_categorical_maps_render_one_panel_per_field(morondava_boundary):
 
 
 @pytest.mark.parametrize("n_panels", [1, 2])
-def test_categorical_maps_keep_everything_inside_the_figure(morondava_boundary,
+def test_categorical_maps_keep_everything_inside_the_figure(morondava_boundaries,
                                                             n_panels):
     """Nothing may be pushed off the canvas by the reserved-margin arithmetic.
 
@@ -472,7 +744,7 @@ def test_categorical_maps_keep_everything_inside_the_figure(morondava_boundary,
     fields = {f"panel {i}": _categorical_field([[0, 1], [1, 0]])
               for i in range(n_panels)}
     fig = plotting.plot_categorical_maps(
-        fields, ["never", "sometimes"], morondava_boundary, title="t")
+        fields, ["never", "sometimes"], morondava_boundaries, title="t")
     fig.canvas.draw()
 
     canvas = fig.bbox

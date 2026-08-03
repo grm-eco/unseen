@@ -5,11 +5,12 @@ Morondava pilot.
 Everything that touches raw files on disk lives here so the rest of the code
 (and the notebook) works with clean, labelled, mm/day datasets:
 
-  * load_config       — read + validate config.yaml (the contract)
-  * open_lsm          — open a JULES scenario output; convert units; fix the time axis
-  * open_driving      — open the SEAS5.1 rainfall forcing (Rainf.nc)
-  * load_boundary     — read the Morondava hub polygon
-  * clip_to_morondava — subset a gridded dataset to cells intersecting the hub
+  * load_config         — read + validate config.yaml (the contract)
+  * open_lsm            — open a JULES scenario output; convert units; fix the time axis
+  * open_driving        — open the SEAS5.1 rainfall forcing (Rainf.nc)
+  * load_boundary       — read one boundary shapefile
+  * load_map_boundaries — read every boundary layer named in the config
+  * clip_to_morondava   — subset a gridded dataset to the catchment's cells
 
 Two important conventions:
 
@@ -90,7 +91,9 @@ def load_config(path: str | Path = "config.yaml") -> dict:
     data_root = root / cfg["paths"]["data_root"]
 
     # Resolve absolute paths once, here, so nothing downstream has to guess CWD.
-    cfg["paths"]["boundary_abs"] = root / cfg["paths"]["boundary"]
+    # Every boundary layer's `file` is relative to data_root, like the model runs.
+    for layer in cfg["boundaries"]["layers"].values():
+        layer["path"] = data_root / layer["file"]
     if "land_cover" in cfg:
         cfg["land_cover"]["class_table_path"] = (
             data_root / cfg["land_cover"]["class_table"]
@@ -175,10 +178,39 @@ def _validate_config(cfg: dict) -> None:
             f"there is nothing to compare the other scenarios against"
         )
 
+    # Exactly one boundary layer defines the analysis unit. Same contract as
+    # is_baseline above: two would make "the catchment mean" ambiguous, none would
+    # leave nothing to clip to.
+    boundaries = cfg["boundaries"]
+    analysis_layers = [name for name, layer in boundaries["layers"].items()
+                       if layer.get("role") == "analysis"]
+    if len(analysis_layers) != 1:
+        problems.append(
+            f"exactly one boundary layer must have role: analysis; found "
+            f"{len(analysis_layers)} ({analysis_layers})"
+        )
+    for name, layer in boundaries["layers"].items():
+        if layer.get("role") not in {"analysis", "reference"}:
+            problems.append(
+                f"boundary layer '{name}' role must be 'analysis' or 'reference'; "
+                f"got {layer.get('role')!r}"
+            )
+
+    # The clip rule decides how many grid cells every metric is computed over, so a
+    # typo here would silently change every number rather than fail.
+    if boundaries.get("clip_method") not in {"center", "intersect"}:
+        problems.append(
+            f"boundaries.clip_method must be 'center' or 'intersect'; got "
+            f"{boundaries.get('clip_method')!r}"
+        )
+
     # Only files we claim to HAVE must exist. Scenarios and historical runs marked
     # available: false are placeholders for a future delivery — listing them is how
     # the config stays a description of the full experiment.
-    files_to_check = [("boundary", cfg["paths"]["boundary_abs"])]
+    files_to_check = [
+        (f"boundary layer '{name}'", layer["path"])
+        for name, layer in boundaries["layers"].items()
+    ]
     files_to_check += [
         (f"scenario '{s['id']}'", s["path"]) for s in available_scenarios(cfg)
     ]
@@ -262,7 +294,7 @@ def _validate_config(cfg: dict) -> None:
 # Opening model output and forcing
 # ---------------------------------------------------------------------------
 # The storyline runs are small — 211 days on a 12 x 16 box (the delivery arrives
-# pre-cropped around the hub), so ~0.4 MB per gridbox variable. A single dask chunk
+# pre-cropped around the catchment), so ~0.4 MB per gridbox variable. One dask chunk
 # per array is plenty: big enough to be efficient, small enough to fit in memory
 # many times over. Override via `chunks=` if a full-domain run is ever analysed.
 _DEFAULT_CHUNKS = {"time": -1, "y": -1, "x": -1}
@@ -594,34 +626,163 @@ def load_land_cover_classes(path) -> pd.DataFrame:
     return classes
 
 
-def load_boundary(path, name_field: str, name_value: str) -> gpd.GeoDataFrame:
-    """Read the Morondava hub polygon (a single ADM2 feature) as a GeoDataFrame."""
+# Interior rings smaller than this (square degrees) are treated as digitisation
+# slivers when dissolving and are filled in. Adjacent HydroBASINS sub-basins do not
+# share vertex-for-vertex edges, so unioning them leaves dozens of hairline gaps —
+# 63 of them here, the largest 2.6e-5 deg2, together 0.007% of the catchment.
+#
+# The threshold is 0.005 deg2: about 8% of a 0.25 degree grid cell, so it is two
+# orders of magnitude above the slivers observed and still far below anything that
+# could swallow a grid-cell centre. A genuine hole (an endorheic depression) would
+# be larger than this and is deliberately KEPT. None of the nine sub-basins is
+# endorheic (`ENDO` is 0 for all), so nothing here should be preserved.
+_MAX_SLIVER_AREA_DEG2 = 0.005
+
+
+def _fill_sliver_holes(polygon, max_area: float = _MAX_SLIVER_AREA_DEG2):
+    """Remove hairline interior rings left behind by unioning adjacent polygons.
+
+    Returns ``(geometry, n_filled)``. Holes at or above ``max_area`` are kept, so a
+    real interior feature survives while topology noise does not. Handles both
+    Polygon and MultiPolygon; anything else is returned untouched.
+    """
+    if polygon.geom_type == "MultiPolygon":
+        parts, total = [], 0
+        for part in polygon.geoms:
+            filled, n = _fill_sliver_holes(part, max_area)
+            parts.append(filled)
+            total += n
+        return shapely.MultiPolygon(parts), total
+
+    if polygon.geom_type != "Polygon":
+        return polygon, 0
+
+    keep = [ring for ring in polygon.interiors
+            if shapely.Polygon(ring).area >= max_area]
+    n_filled = len(polygon.interiors) - len(keep)
+    if n_filled == 0:
+        return polygon, 0
+    return shapely.Polygon(polygon.exterior, keep), n_filled
+
+
+def load_boundary(path, name_field: str | None = None,
+                  name_value: str | None = None,
+                  dissolve: bool = False) -> gpd.GeoDataFrame:
+    """Read a boundary shapefile, optionally selecting one feature or merging all.
+
+    One function serves all three layers the project uses, because they differ only
+    in how the file's features are reduced to the geometry we want:
+
+    * the ADM2 district — one named feature out of a file that may hold several,
+      so pass ``name_field="shapeName", name_value="Morondava"``;
+    * the nine sub-basins — every feature, drawn as separate outlines, so pass
+      neither;
+    * the catchment — those same nine unioned into a single drainage polygon, so
+      pass ``dissolve=True``.
+
+    Parameters
+    ----------
+    path : str or Path
+        A vector file geopandas can read (a shapefile here).
+    name_field, name_value : str, optional
+        Select the feature whose ``name_field`` equals ``name_value``. Both must be
+        given together; omit both to keep every feature.
+    dissolve : bool
+        Union all remaining features into ONE row, then fill hairline interior
+        rings (see ``_fill_sliver_holes``). Attribute columns are dropped, because
+        summing or averaging them across sub-basins would be wrong for most of the
+        HydroBASINS fields (an area sums, a mean slope does not).
+
+    Returns
+    -------
+    geopandas.GeoDataFrame
+        In the file's own CRS (EPSG:4326 for everything delivered here, the same
+        as the model grid, so no reprojection is needed before clipping). When
+        dissolved, ``gdf.attrs["sliver_holes_filled"]`` records how many gaps were
+        closed, so the repair is reported rather than silent.
+
+    Raises
+    ------
+    ValueError
+        If a name filter matches nothing — a silent empty boundary would clip the
+        dataset to zero cells and only surface much later as an all-NaN result.
+    """
     gdf = gpd.read_file(path)
-    selected = gdf[gdf[name_field] == name_value]
-    if selected.empty:
-        raise ValueError(
-            f"no boundary feature with {name_field} == {name_value!r} in {path}"
-        )
-    return selected
+
+    if name_field is not None and name_value is not None:
+        gdf = gdf[gdf[name_field] == name_value]
+        if gdf.empty:
+            raise ValueError(
+                f"no boundary feature with {name_field} == {name_value!r} in {path}"
+            )
+
+    if dissolve:
+        merged, n_filled = _fill_sliver_holes(gdf.union_all())
+        gdf = gpd.GeoDataFrame(geometry=[merged], crs=gdf.crs)
+        gdf.attrs["sliver_holes_filled"] = n_filled
+
+    return gdf
 
 
-def clip_to_morondava(ds, gdf, method: str = "intersect", drop: bool = True):
-    """Subset a gridded dataset to the Morondava hub.
+def load_map_boundaries(cfg: dict) -> dict[str, gpd.GeoDataFrame]:
+    """Read every boundary layer named in the config, keyed by layer name.
+
+    One call gives the whole set the notebook needs: the catchment that selects the
+    analysis cells, plus the reference outlines drawn on every map. Which one is
+    which is a config question, not a code question — see :func:`analysis_boundary`.
+
+    Returns
+    -------
+    dict
+        Layer name -> GeoDataFrame, e.g. ``{"catchment": ..., "subcatchments": ...,
+        "municipal": ...}``. Pass this whole dict to the plotting functions; pass
+        ``boundaries["catchment"]`` to :func:`clip_to_morondava`.
+    """
+    return {
+        name: load_boundary(layer["path"],
+                            name_field=layer.get("name_field"),
+                            name_value=layer.get("name_value"),
+                            dissolve=layer.get("dissolve", False))
+        for name, layer in cfg["boundaries"]["layers"].items()
+    }
+
+
+def analysis_boundary_name(cfg: dict) -> str:
+    """The name of the layer that defines the analysis unit (``role: analysis``).
+
+    ``_validate_config`` has already guaranteed there is exactly one, so this is a
+    lookup, not a search. Use it instead of hardcoding ``"catchment"``, so swapping
+    the analysis unit stays a config edit.
+    """
+    return next(name for name, layer in cfg["boundaries"]["layers"].items()
+                if layer.get("role") == "analysis")
+
+
+def clip_to_morondava(ds, gdf, method: str = "center", drop: bool = True):
+    """Subset a gridded dataset to the cells covered by a polygon.
+
+    The caller supplies the polygon, so this function is not tied to any one
+    boundary. In the analysis it is always the catchment (the union of the nine
+    sub-basins); pass ``boundaries["catchment"]`` from :func:`load_map_boundaries`
+    and ``cfg["boundaries"]["clip_method"]``.
 
     The JULES grid stores ``latitude``/``longitude`` as 2-D ``(y, x)`` coordinates,
     so ``.sel()`` cannot be used; we build a boolean ``(y, x)`` mask instead. Two
     selection rules are offered:
 
-      * ``method="intersect"`` (default) keeps every cell whose 0.25 degree
-        footprint overlaps the hub polygon (all-touched). This matches the project
-        spec ("grid cells that intersect Morondava") and is the most inclusive.
-      * ``method="center"`` keeps only cells whose CENTRE lies inside the polygon.
-        Fewer cells; closer to the true catchment area for a simple average.
+      * ``method="center"`` (default) keeps only cells whose CENTRE lies inside the
+        polygon. Over the Morondava catchment this gives 29 cells spanning
+        ~20,300 km2, within 6% of the true 21,658.
+      * ``method="intersect"`` keeps every cell whose 0.25 degree footprint overlaps
+        the polygon (all-touched). More inclusive, but at this catchment size it
+        gives 51 cells spanning ~35,700 km2, a 65% overshoot. It was the right rule
+        for the much smaller ADM2 district the pilot originally used, where the
+        edge effect was minor.
 
-    Neither weights a cell by the fraction of its area inside the hub — for this
-    small catchment that refinement is noted in data_notes.md as a future option.
-    With ``drop=True`` the result is trimmed to the bounding block of selected
-    cells, leaving non-selected cells inside that block as NaN.
+    Neither weights a cell by the fraction of its area inside the polygon — that
+    refinement is noted in data_notes.md as a future option. With ``drop=True`` the
+    result is trimmed to the bounding block of selected cells, leaving non-selected
+    cells inside that block as NaN.
     """
     lon = ds["longitude"]
     lat = ds["latitude"]
@@ -648,8 +809,49 @@ def clip_to_morondava(ds, gdf, method: str = "intersect", drop: bool = True):
 
     mask_da = xr.DataArray(mask, dims=lon.dims, coords=lon.coords)
     clipped = ds.where(mask_da, drop=drop)
-    clipped.attrs["clip"] = f"Morondava hub ({method})"
+    clipped.attrs["clip"] = f"Morondava catchment ({method})"
     return clipped
+
+
+def model_domain_extent(ds, margin: float = 0.0) -> list[float]:
+    """The map view covering exactly the cells the model was run on.
+
+    Returns ``[lon_min, lon_max, lat_min, lat_max]`` at the OUTER EDGES of the
+    corner cells, not their centres, so a map framed on it shows whole grid boxes
+    with nothing clipped in half.
+
+    Derived from the delivered grid rather than written in config.yaml on purpose:
+    it is a property of the delivery, so deriving it means it cannot drift when the
+    domain changes. The cell size is inferred from the coordinate spacing, so this
+    works for any regular grid, not just the 0.25 degree one.
+
+    Parameters
+    ----------
+    ds : xarray.Dataset or DataArray
+        Anything carrying the 2-D ``latitude``/``longitude`` coordinates the JULES
+        output uses. Pass the UNCLIPPED domain; a clipped one gives the extent of
+        the clip, which is a different (and usually smaller) question.
+    margin : float
+        Extra degrees added on all four sides. 0 frames tightly on the data.
+
+    Returns
+    -------
+    list of float
+        ``[lon_min, lon_max, lat_min, lat_max]``, ready for
+        ``cartopy.GeoAxes.set_extent``.
+    """
+    lon = ds["longitude"].values
+    lat = ds["latitude"].values
+    # Half a cell, from the median spacing along each axis: robust to the NaN
+    # padding a clipped dataset carries, where a plain diff of the edge would not be.
+    half_dx = float(np.nanmedian(np.abs(np.diff(lon, axis=1)))) / 2
+    half_dy = float(np.nanmedian(np.abs(np.diff(lat, axis=0)))) / 2
+    return [
+        float(np.nanmin(lon)) - half_dx - margin,
+        float(np.nanmax(lon)) + half_dx + margin,
+        float(np.nanmin(lat)) - half_dy - margin,
+        float(np.nanmax(lat)) + half_dy + margin,
+    ]
 
 
 def filename_slug(label: str) -> str:

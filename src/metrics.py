@@ -167,7 +167,7 @@ def antecedent_soil_moisture(smc, days_before=10):
 
 
 def catchment_mean(da):
-    """Area-weighted, NaN-aware spatial mean over the hub cells (a MEAN, not a sum).
+    """Area-weighted, NaN-aware spatial mean over the catchment cells (a MEAN, not a sum).
 
     Cells are weighted by ``cos(latitude)`` because a 0.25 degree cell covers less
     ground toward the poles. NaN cells (ocean / missing) are excluded via

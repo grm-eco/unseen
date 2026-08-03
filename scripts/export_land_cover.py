@@ -59,13 +59,22 @@ GEODATABASE = REPO_ROOT / "data" / "landcover_arcgis.gdb"
 COLOUR_TABLE = REPO_ROOT / "data" / "colours_lc_classes.xlsx"
 OUTPUT_DIR = REPO_ROOT / "data" / "derived"
 
-# Map view for the regional figure: [lon_min, lon_max, lat_min, lat_max]. Cropping
-# here rather than at plot time keeps the exported files small — the source raster
-# is 14390 x 11100 over all of southern Africa, of which we show Madagascar.
+# Crop window: [lon_min, lon_max, lat_min, lat_max]. Cropping here rather than at
+# plot time keeps the exported files manageable — the source raster is 14390 x 11100
+# over all of southern Africa, of which we need Madagascar. Kept deliberately wider
+# than the modelled domain so the exports stay useful if the domain moves; the
+# figure zooms at plot time.
 EXTENT = [41.0, 51.5, -26.5, -11.0]
-# ~1 km. The figure is a regional orientation map a few hundred pixels wide, so
-# the native ~300 m costs 10x the pixels for detail no one can see.
-TARGET_RESOLUTION = 0.01
+
+# Resolution in degrees, or None to keep the source's own (~0.0028 deg, ~300 m).
+#
+# None is the default because figure 09 zooms to the modelled domain, roughly
+# 4 x 3 degrees. At the old 0.01 degree (~1 km) that zoom is only 400 x 300 pixels
+# and reads as blocks; at native it is ~1440 x 1080 and reads as a landscape. The
+# cost is file size, which for a deflate-compressed uint8 categorical raster is
+# small. Set a number here to downsample — `mode` (majority) resampling is then
+# applied, NEVER interpolation, because these are class codes.
+TARGET_RESOLUTION = None
 
 # Human-readable scenario names for the geodatabase's raster names.
 RASTER_TO_SCENARIO = {
@@ -190,15 +199,20 @@ def main() -> None:
 
         with tempfile.TemporaryDirectory() as tmp:
             cropped = Path(tmp) / "cropped.tif"
-            subprocess.run([
+            command = [
                 gdal_translate, "-q",
                 # -projwin is (ulx uly lrx lry): upper-left then lower-right.
                 "-projwin", str(EXTENT[0]), str(EXTENT[3]),
                 str(EXTENT[1]), str(EXTENT[2]),
-                "-tr", str(TARGET_RESOLUTION), str(TARGET_RESOLUTION),
-                "-r", "mode",                       # majority — NEVER interpolate codes
-                subdataset, str(cropped),
-            ], check=True)
+            ]
+            # Only resample when a target resolution is asked for. Omitting -tr
+            # keeps the source grid exactly, which is both sharper and safer: no
+            # resampling at all cannot invent a class that is not there.
+            if TARGET_RESOLUTION is not None:
+                command += ["-tr", str(TARGET_RESOLUTION), str(TARGET_RESOLUTION),
+                            "-r", "mode"]   # majority — NEVER interpolate codes
+            command += [subdataset, str(cropped)]
+            subprocess.run(command, check=True)
 
             with rasterio.open(cropped) as src:
                 values = src.read(1)

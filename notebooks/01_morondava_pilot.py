@@ -26,7 +26,7 @@
 # a rewrite. Undelivered runs stay listed with `available: false`, and are skipped.
 #
 # > 1. Documented peak rainfall (218 mm/day) does not reproduce on-grid (197.4 peak
-# >    cell, 168.9 catchment mean). Probably native-resolution or pre-regridding
+# >    cell, 123.3 catchment mean). Probably native-resolution or pre-regridding
 # >    preprocessing. Reconcile before quoting a headline number.
 # > 2. `restored_multi_use` to `approp_combos` file mapping inferred from the
 # >    filename, not stated by the provider
@@ -57,11 +57,13 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-from src.io import (load_config, load_boundary, open_scenario, open_historical,
+from src.io import (load_config, load_map_boundaries, analysis_boundary_name,
+                    open_scenario, open_historical,
                     open_driving, clip_to_morondava, available_scenarios,
                     open_dump_sensitivity, available_dump_sensitivity_runs,
                     open_land_cover_map, load_land_cover_classes,
-                    land_cover_available, filename_slug)
+                    land_cover_available, model_domain_extent,
+                    filename_slug)
 from src.events import add_days_from_t0, find_rainfall_peak
 from src import metrics, plotting
 
@@ -119,56 +121,102 @@ except Exception as exc:  # never let the cluster block the analysis
     print("dask Client unavailable, using the default scheduler:", exc)
 
 # %% [markdown]
-# ## 2. Morondava hub boundary
-# A single ADM2 polygon (WGS84), same CRS as the model grid, so no reprojection.
+# ## 2. Boundaries
+#
+# Three layers, all WGS84, same CRS as the model grid, so no reprojection.
+#
+# | layer | role | what it is |
+# |---|---|---|
+# | `catchment` | analysis | union of the 9 sub-basins, 21,658 km2. Selects the cells. |
+# | `subcatchments` | reference | the 9 HydroBASINS sub-basins, drawn as outlines |
+# | `municipal` | reference | Morondava ADM2 district, 5,691 km2 |
+#
+# The catchment replaced the district as the analysis unit. The district is a
+# political boundary, so a catchment total over it was not a catchment total of
+# anything. It stays on the maps so results remain locatable against earlier runs.
+#
+# Sub-basins are drawn but never summarised separately: several are smaller than one
+# 0.25 degree grid cell, so a per-sub-basin number would rest on 1-3 cells.
 
 # %%
-# Select the single named polygon from the shapefile (it may hold several districts)
-# and report its area as a sanity check on which feature we got.
-gdf = load_boundary(cfg["paths"]["boundary_abs"],
-                    cfg["boundary"]["name_field"], cfg["boundary"]["name_value"])
-print(f"hub: {gdf.iloc[0]['shapeName']}  ~{gdf.iloc[0]['area_sqk']:.0f} km^2")
+# Load every layer named in the config. `boundaries` goes to every map function;
+# `boundaries[analysis_layer]` is the only one that selects grid cells.
+boundaries = load_map_boundaries(cfg)
+analysis_layer = analysis_boundary_name(cfg)
+clip_method = cfg["boundaries"]["clip_method"]
+
+# Styling for the map reference lines, passed to every plotting call so colours and
+# weights stay a config edit rather than a code edit.
+map_layers = cfg["map_layers"]
+
+# Report both areas as a sanity check on which features we actually got. The
+# catchment area is summed from the sub-basins' own `SUB_AREA` field rather than
+# computed from the geometry, which would need an equal-area reprojection.
+subcatchment_areas_km2 = boundaries["subcatchments"]["SUB_AREA"]
+print(f"catchment: {len(subcatchment_areas_km2)} sub-basins, "
+      f"~{subcatchment_areas_km2.sum():.0f} km^2 total "
+      f"(smallest {subcatchment_areas_km2.min():.0f}, "
+      f"largest {subcatchment_areas_km2.max():.0f})")
+print(f"district:  {boundaries['municipal'].iloc[0]['shapeName']}  "
+      f"~{boundaries['municipal'].iloc[0]['area_sqk']:.0f} km^2 (map reference only)")
+print(f"analysis unit: {analysis_layer}, cells selected by {clip_method}")
+
+# Report the dissolve repair rather than letting it be silent. Adjacent HydroBASINS
+# polygons do not share edges vertex-for-vertex, so unioning them leaves hairline
+# gaps; `load_boundary` fills any below 0.005 deg2 and keeps anything larger, which
+# a genuine endorheic hole would be. None here is real: `ENDO` is 0 for all nine.
+filled = boundaries[analysis_layer].attrs.get("sliver_holes_filled", 0)
+print(f"dissolve: {filled} sliver gaps between sub-basins filled "
+      f"(too small to move a cell centre; they only cluttered the maps)")
 
 # %% [markdown]
-# ## 3. Load the delivered scenarios, convert units, clip to the hub
+# ## 3. Load the delivered scenarios, convert units, clip to the catchment
 #
 # `open_scenario` renames variables to hydrology names, converts fluxes to mm/day
 # (soil-moisture states stay in mm), derives ET from latent heat, masks the `-1e+10`
 # ancillary sentinel, fixes end-of-period time stamps.
-# `clip_to_morondava(method="intersect")` keeps every cell whose footprint touches the
-# hub, the project's "grid cells that intersect Morondava". All lazy and chunked.
+# `clip_to_morondava(method="center")` keeps cells whose centre falls inside the
+# catchment: 29 cells, ~20,300 km2, within 6% of the true 21,658. All lazy and
+# chunked.
+#
+# Footprint intersection (`method="intersect"`) would keep 51 cells spanning
+# ~35,700 km2, a 65% overshoot. That rule was right for the much smaller district
+# the pilot started on, where the edge effect was minor. It is a config edit
+# (`boundaries.clip_method`) if you want to test the sensitivity.
 #
 # The sentinel mask is a guard now, not a repair: corrected files contain no `-1e+10`
 # points. It stays because it costs nothing, no real hydrological quantity comes
 # within nine orders of magnitude of that value, and it catches a regression in a
 # future delivery immediately.
 #
-# Delivery arrives already cropped to a 12 x 16 box around the hub, so the one-time
+# Delivery arrives already cropped to a 12 x 16 box, which contains the whole
+# catchment (43.46-45.55 E, -21.53 to -19.64), so the one-time
 # `scripts/subset_to_hub.py` step is gone.
 
 # %%
 # Two dicts per scenario, and the difference between them matters:
 #
-#   `domains` -> the full delivered 12 x 16 box, unclipped. MAPS ONLY.
-#   `hubs`    -> the same data clipped to the hub. EVERY METRIC AND SCALAR.
+#   `domains`    -> the full delivered 12 x 16 box, unclipped. MAPS ONLY.
+#   `catchments` -> the same data clipped to the catchment. EVERY METRIC AND SCALAR.
 #
 # Keeping both means the maps show regional context while every reported number
-# stays the 19-cell catchment quantity the project defines. Never compute a metric
-# from `domains`: it spans ocean and cells far outside Morondava, so a catchment
+# stays the 29-cell catchment quantity the project defines. Never compute a metric
+# from `domains`: it spans ocean and cells far outside the catchment, so a catchment
 # mean of it is not the catchment mean of anything.
 domains = {}
-hubs = {}
+catchments = {}
 for scenario in scenarios:
     ds = open_scenario(cfg, scenario["id"])
     domains[scenario["id"]] = add_days_from_t0(ds, t0)
-    hub = clip_to_morondava(ds, gdf, method="intersect")
-    hubs[scenario["id"]] = add_days_from_t0(hub, t0)
+    clipped = clip_to_morondava(ds, boundaries[analysis_layer], method=clip_method)
+    catchments[scenario["id"]] = add_days_from_t0(clipped, t0)
 
 # Count retained cells via `precip`, finite over the whole domain. `runoff` would
 # under-report wherever it happens to be NaN.
-n_cells = int(hubs[baseline_id]["precip"].isel(time=0).notnull().sum())
+n_cells = int(catchments[baseline_id]["precip"].isel(time=0).notnull().sum())
 n_domain_cells = int(domains[baseline_id]["precip"].isel(time=0).notnull().sum())
-print(f"loaded {len(hubs)} scenarios; {n_cells} grid cells intersect the hub "
+print(f"loaded {len(catchments)} scenarios; {n_cells} grid cells in the catchment "
+      f"by {clip_method} rule "
       f"({n_domain_cells} land cells in the full delivered domain)")
 
 # %% [markdown]
@@ -193,12 +241,12 @@ print(f"loaded {len(hubs)} scenarios; {n_cells} grid cells intersect the hub "
 et_check = pd.DataFrame({
     labels[sid]: {
         "et (from latent_heat), mean mm/day":
-            float(metrics.catchment_mean(hubs[sid]["et"]).mean()),
+            float(metrics.catchment_mean(catchments[sid]["et"]).mean()),
         "et_fqw (from fqw_gb), mean mm/day":
-            float(metrics.catchment_mean(hubs[sid]["et_fqw"]).mean()),
+            float(metrics.catchment_mean(catchments[sid]["et_fqw"]).mean()),
         "max |difference|, mm/day":
-            float(abs(hubs[sid]["et"] - hubs[sid]["et_fqw"]).max()),
-    } for sid in hubs
+            float(abs(catchments[sid]["et"] - catchments[sid]["et_fqw"]).max()),
+    } for sid in catchments
 }).T
 et_check.to_csv(tabdir / "et_definition_check.csv")
 et_check
@@ -206,27 +254,32 @@ et_check
 # %% [markdown]
 # ## 4. Sanity-check the grid, and confirm t0 is the rainfall peak
 #
-# Map the full delivered domain, hub outlined, then confirm t0 from the rainfall peak
-# within the hub. Never a global argmax: the domain-wide maximum is an unrelated
-# offshore event on 2011-04-06.
+# Map the full delivered domain with every boundary layer, then confirm t0 from the
+# rainfall peak within the catchment. Never a global argmax: the domain-wide maximum
+# is an unrelated offshore event on 2011-04-06.
 #
-# Map shows the whole 12 x 16 box, not the clip, so the hub reads in context. The clip
-# is checked numerically instead, by section 3's cell count.
+# Map shows the whole 12 x 16 box, not the clip, so the catchment reads in context.
+# The clip is checked numerically instead, by section 3's cell count.
+#
+# This figure carries the boundary legend, so it is where the line convention is set
+# for every map below: coastline grey, district dashed purple, sub-basins thin blue,
+# catchment thick blue.
 
 # %%
-# Rainfall over the full domain on t0 itself, hub outlined, so the boundary can be
-# eyeballed against the grid it is cut from.
-fig_hub_map = plotting.plot_boundary_over_grid(
-    domains[baseline_id]["precip"].sel(time=str(t0)), gdf,
+# Rainfall over the full domain on t0 itself, all boundaries drawn, so they can be
+# eyeballed against the grid they are cut from.
+fig_boundary_map = plotting.plot_boundary_over_grid(
+    domains[baseline_id]["precip"].sel(time=str(t0)), boundaries,
+    map_layers=map_layers,
     save_path=figdir / "00_boundary_over_grid.png",
-    title=f"Rainfall on t0 ({t0}), full domain with the Morondava hub",
+    title=f"Rainfall on t0 ({t0}), full domain with the Morondava boundaries",
 )
 
-# Find the wettest day in the ingested `precip` over the hub and check it lands on
-# the configured t0. `reduce="max"` gives the peak CELL, not the catchment mean.
-peak_date, peak_val = find_rainfall_peak(hubs[baseline_id]["precip"], reduce="max")
+# Find the wettest day in the ingested `precip` over the catchment and check it lands
+# on the configured t0. `reduce="max"` gives the peak CELL, not the catchment mean.
+peak_date, peak_val = find_rainfall_peak(catchments[baseline_id]["precip"], reduce="max")
 nominal = storyline["peak_precip_mm_nominal"]
-print(f"on-grid hub rainfall peak: {peak_date} = {peak_val:.1f} mm/day")
+print(f"on-grid catchment rainfall peak: {peak_date} = {peak_val:.1f} mm/day")
 print(f"  matches config t0 ({t0}): {peak_date == t0}")
 print(f"  nominal documented value: {nominal} mm/day  "
       f"(on-grid is lower; see data_notes.md)")
@@ -240,15 +293,16 @@ if storyline.get("driving_available", True):
 
     # Rainf.nc has 1-D lat/lon, so a bounding-box mask is enough here (the model
     # grid's 2-D coordinates are what force the polygon mask used elsewhere). The
-    # bbox is coarser than the hub polygon, fine for confirming a date.
-    rlat = (rain["lat"] >= gdf.total_bounds[1]) & (rain["lat"] <= gdf.total_bounds[3])
-    rlon = (rain["lon"] >= gdf.total_bounds[0]) & (rain["lon"] <= gdf.total_bounds[2])
-    rain_hub = rain.where(rlat & rlon, drop=True)
+    # bbox is coarser than the catchment polygon, fine for confirming a date.
+    catchment_bounds = boundaries[analysis_layer].total_bounds
+    rlat = (rain["lat"] >= catchment_bounds[1]) & (rain["lat"] <= catchment_bounds[3])
+    rlon = (rain["lon"] >= catchment_bounds[0]) & (rain["lon"] <= catchment_bounds[2])
+    rain_catchment = rain.where(rlat & rlon, drop=True)
 
     # Rename to the y/x names find_rainfall_peak expects, then take the same peak.
-    rdate, rval = find_rainfall_peak(rain_hub.rename({"lat": "y", "lon": "x"}),
+    rdate, rval = find_rainfall_peak(rain_catchment.rename({"lat": "y", "lon": "x"}),
                                      reduce="max")
-    print(f"raw driving (Rainf.nc) hub peak: {rdate} = {rval:.1f} mm/day")
+    print(f"raw driving (Rainf.nc) catchment peak: {rdate} = {rval:.1f} mm/day")
 else:
     print("raw-driving cross-check skipped: "
           f"{storyline['driving_path'].name} is not on disk")
@@ -270,8 +324,8 @@ CATCHMENT_VARS = ["precip", "runoff", "surf_runoff", "subsurf_runoff",
 # catchment[scenario][variable] -> a 1-D series against days_from_t0. Computed once
 # here, reused by every metric and figure below.
 catchment = {
-    sid: {var: metrics.catchment_mean(hub[var]) for var in CATCHMENT_VARS}
-    for sid, hub in hubs.items()
+    sid: {var: metrics.catchment_mean(clipped[var]) for var in CATCHMENT_VARS}
+    for sid, clipped in catchments.items()
 }
 
 # Assemble the figure panels: one panel per variable, one line per scenario within
@@ -279,7 +333,7 @@ catchment = {
 panels = []
 for var, var_label in [("precip", "Rainfall"), ("runoff", "Runoff"),
                        ("soil_moisture", "Soil moisture"), ("et", "ET")]:
-    panels.append((var_label, {labels[sid]: catchment[sid][var] for sid in hubs}))
+    panels.append((var_label, {labels[sid]: catchment[sid][var] for sid in catchments}))
 
 fig_event_series = plotting.plot_event_timeseries(
     panels, save_path=figdir / "01_event_timeseries.png",
@@ -316,7 +370,7 @@ def scenario_metrics(sid, window):
 # One row per (scenario, window) pair: both windows for every scenario, because the
 # convention is that every event metric is reported for both.
 rows = []
-for sid in hubs:
+for sid in catchments:
     for window_name, window in [("narrow", narrow), ("wide", wide)]:
         record = scenario_metrics(sid, window)
         record.update(scenario=labels[sid], window=window_name)
@@ -343,7 +397,7 @@ metrics_table
 compare_rows = []
 for window_name, window in [("narrow", narrow), ("wide", wide)]:
     base = scenario_metrics(baseline_id, window)
-    for sid in hubs:
+    for sid in catchments:
         if sid == baseline_id:
             continue
         current = scenario_metrics(sid, window)
@@ -362,7 +416,7 @@ bar_table = pd.DataFrame({
     labels[sid]: {
         "max 1-day": scenario_metrics(sid, narrow)["max_1day_runoff"],
         "max 3-day": scenario_metrics(sid, narrow)["max_3day_runoff"],
-    } for sid in hubs
+    } for sid in catchments
 }).T
 fig_metric_bars = plotting.plot_metric_bars(
     bar_table, save_path=figdir / "02_metric_bars.png",
@@ -398,16 +452,17 @@ fig_metric_bars = plotting.plot_metric_bars(
 # %%
 # Load the dump-sensitivity twins exactly as the main scenarios were loaded, so the
 # two sets are directly comparable. Keyed by the scenario whose LAND COVER they use.
-dump_sensitivity_hubs = {}
+dump_sensitivity_catchments = {}
 for run in available_dump_sensitivity_runs(cfg):
     ds = open_dump_sensitivity(cfg, run["scenario_id"])
-    hub = clip_to_morondava(ds, gdf, method="intersect")
-    dump_sensitivity_hubs[run["scenario_id"]] = add_days_from_t0(hub, t0)
+    clipped = clip_to_morondava(ds, boundaries[analysis_layer],
+                                method=clip_method)
+    dump_sensitivity_catchments[run["scenario_id"]] = add_days_from_t0(clipped, t0)
 
 # Report what loaded; an empty dict is a valid state and skips the section.
-if dump_sensitivity_hubs:
-    print(f"dump-sensitivity runs loaded ({len(dump_sensitivity_hubs)}): "
-          + ", ".join(labels[sid] for sid in dump_sensitivity_hubs))
+if dump_sensitivity_catchments:
+    print(f"dump-sensitivity runs loaded ({len(dump_sensitivity_catchments)}): "
+          + ", ".join(labels[sid] for sid in dump_sensitivity_catchments))
     print("each uses its own land cover but the "
           f"{labels[baseline_id]} dump (initial state)")
 else:
@@ -422,9 +477,9 @@ def common_dump_metrics(sid, window):
     reductions, window and catchment mean. The only difference is the initial state
     the run started from.
     """
-    hub = dump_sensitivity_hubs[sid]
-    runoff = metrics.catchment_mean(hub["runoff"])
-    soil_moisture = metrics.catchment_mean(hub["soil_moisture"])
+    clipped = dump_sensitivity_catchments[sid]
+    runoff = metrics.catchment_mean(clipped["runoff"])
+    soil_moisture = metrics.catchment_mean(clipped["soil_moisture"])
     return {
         "max_1day_runoff": float(metrics.max_1day(runoff, window)),
         "max_3day_runoff": float(metrics.max_rolling_3day(runoff, window)),
@@ -441,7 +496,7 @@ DECOMPOSED_METRICS = ["max_1day_runoff", "max_3day_runoff",
 # For each scenario, gather the three values the split needs (its own run, its
 # common-dump twin, and the baseline), then decompose each metric in turn.
 decomposition_rows = []
-for sid in dump_sensitivity_hubs:
+for sid in dump_sensitivity_catchments:
     own = scenario_metrics(sid, narrow)
     common = common_dump_metrics(sid, narrow)
     base = scenario_metrics(baseline_id, narrow)
@@ -478,7 +533,7 @@ decomposition.round(3)
 # Reuse the existing grouped-bar figure: one group per scenario, one bar per
 # contribution, so the split is visible at a glance. Percentages (not absolutes) so
 # metrics in mm/day and mm can share an axis.
-if dump_sensitivity_hubs:
+if dump_sensitivity_catchments:
     peak = decomposition[decomposition["metric"] == "max_1day_runoff"]
     split_table = peak.set_index("scenario")[["land_cover_pct", "initial_state_pct"]]
     split_table.columns = ["land cover during run", "initial state (dump)"]
@@ -492,14 +547,14 @@ if dump_sensitivity_hubs:
 # ## 8. Spatial change maps (scenario minus degraded)
 #
 # Grid-cell peak 1-day runoff, each scenario minus degraded, diverging scale centred
-# on zero. Full domain, hub outlined: the response does not stop at the administrative
-# boundary, and section 7's catchment scalars summarise this field rather than
+# on zero. Full domain, all boundaries drawn: the response does not stop at the
+# catchment divide, and section 7's catchment scalars summarise this field rather than
 # exhaust it.
 
 # %%
 # The baseline's peak-runoff FIELD (per grid cell, not catchment-averaged), the
 # reference every scenario map is differenced against. Built from `domains`, so this
-# is a map quantity; the catchment numbers come from `hubs` in section 7.
+# is a map quantity; the catchment numbers come from `catchments` in section 7.
 baseline_field = metrics.max_1day(domains[baseline_id]["runoff"], narrow)
 
 # One map per non-baseline scenario: same metric, minus the baseline field.
@@ -509,25 +564,34 @@ for sid in domains:
     field = metrics.max_1day(domains[sid]["runoff"], narrow)
     change, _ = metrics.compare_to_baseline(field, baseline_field)
     fig_change_map = plotting.plot_spatial_change_map(
-        change, gdf, save_path=figdir / f"03_change_{sid}.png",
+        change, boundaries, map_layers=map_layers,
+        save_path=figdir / f"03_change_{sid}.png",
         title=f"Max 1-day runoff: {labels[sid]} − degraded", units="mm/day",
     )
 
 # %% [markdown]
-# ## 8b. Regional context: where this is, and what changes
+# ## 8b. The landscape each scenario represents
 #
-# Orientation figure. Left panel is the source land cover, UNLCCS classes at ~1 km
-# from `data/landcover_arcgis.gdb`. The others repeat it faded and draw each
-# scenario's change in peak 1-day runoff over the model domain. Hub outlined on all
-# three.
+# Orientation figure. One panel per scenario, each showing THAT scenario's own land
+# cover, UNLCCS classes from `data/landcover_arcgis.gdb`. Framed on the modelled
+# domain, with the catchment, sub-basins, district and coastline over it.
 #
-# Two things to notice:
+# No model output on this figure, deliberately. The modelled response is in
+# `03_change_*.png`. Drawing a 0.25 degree runoff field over a ~1 km land-cover map
+# invited the eye to read a cell-by-cell correspondence that neither resolution
+# supports.
 #
-# - Morondava sits on the dry western side, in grassland and mosaic herbaceous cover,
-#   where the eastern rainforest belt gives way. The landscape the restoration
-#   scenarios act on.
-# - The change extends beyond the hub, strongest just inland. The 19-cell catchment
-#   average summarises a field, it is not the field.
+# What to look for: how much of the catchment changes class between panels, and
+# where. Morondava sits on the dry western side, grassland and mosaic herbaceous
+# cover, where the eastern rainforest belt gives way. That is the landscape the
+# restoration scenarios act on, and the land-cover forcing behind every runoff
+# difference in sections 7 and 8.
+#
+# Panels share one code to colour lookup, which is only valid because the export
+# script remaps every scenario onto one scheme. Inside the geodatabase each raster
+# numbers its classes alphabetically, so code 2 means different things in different
+# scenarios. The legend covers the union across panels, so a class restoration
+# removes still has an entry.
 #
 # Optional figure. Land cover comes from GeoTIFFs exported once by
 # `scripts/export_land_cover.py`, which needs an external GDAL and is not part of
@@ -535,45 +599,42 @@ for sid in domains:
 # skips. Nothing else is affected.
 
 # %%
-# The change field here is deliberately NOT clipped to the hub: this figure is
-# regional context, so it uses the whole delivered 12 x 16 domain. Values outside the
-# hub reach -43 mm/day, further than anything inside it.
+# Frame on the modelled domain, derived from the delivered grid rather than written
+# down, so it cannot drift if the delivery changes. Outer cell EDGES, so whole grid
+# boxes show. `domains` is the unclipped 12 x 16 box, which is the right input here:
+# the clipped one would give the extent of the catchment, a different question.
 if land_cover_available(cfg, baseline_id):
-    # The exported land-cover raster plus its shared code -> name -> colour table.
-    land_cover = open_land_cover_map(cfg["land_cover"]["map_paths"][baseline_id])
+    model_extent = model_domain_extent(domains[baseline_id])
+
+    # One raster per delivered scenario, each its own land cover, plus the shared
+    # code -> name -> colour table. Keyed by display label so the panels are titled.
+    land_cover_by_scenario = {
+        labels[sid]: open_land_cover_map(cfg["land_cover"]["map_paths"][sid])
+        for sid in domains if land_cover_available(cfg, sid)
+    }
     land_cover_classes = load_land_cover_classes(
         cfg["land_cover"]["class_table_path"])
 
-    # Same peak-runoff difference as the change maps above, reusing `domains` from
-    # section 3 rather than re-opening the files.
-    domain_baseline_peak = metrics.max_1day(domains[baseline_id]["runoff"], narrow)
-    regional_change = {
-        f"{labels[sid]} − degraded":
-            metrics.max_1day(domains[sid]["runoff"], narrow) - domain_baseline_peak
-        for sid in domains if sid != baseline_id
-    }
-
-    fig_regional = plotting.plot_regional_land_cover_and_change(
-        land_cover, land_cover_classes, regional_change, gdf,
-        extent=cfg["land_cover"]["regional_extent"],
+    fig_land_cover = plotting.plot_land_cover_by_scenario(
+        land_cover_by_scenario, land_cover_classes, boundaries,
+        map_layers=map_layers,
+        extent=model_extent,
         ocean_color="#" + cfg["land_cover"]["ocean_colour"],
-        save_path=figdir / "09_regional_land_cover_and_change.png",
-        title="Morondava: land cover and modelled change in peak 1-day runoff "
-              "(narrow window)",
-        units="mm/day",
+        save_path=figdir / "09_land_cover_by_scenario.png",
+        title="Morondava: land cover by scenario, over the modelled domain",
     )
 else:
-    print("Regional land-cover figure skipped — the exported GeoTIFFs are not in\n"
+    print("Land-cover figure skipped — the exported GeoTIFFs are not in\n"
           "data/derived/. To produce them (one-time, needs an external GDAL):\n"
           "    uv run python scripts/export_land_cover.py\n"
-          "See the README, 'Optional: regional land-cover figure'.")
+          "See the README, 'Optional: land-cover figure'.")
 
 # %% [markdown]
 # ## 9. Land cover / PFT fractions
 #
 # Each run's land cover is baked into its output as `frac`, 13 surface types. Map
 # every type's fraction per scenario, so the differences driving the storyline
-# comparison are visible. Full domain, hub outlined, like the other maps.
+# comparison are visible. Full domain, boundaries drawn, like the other maps.
 #
 # One figure per surface type, named after it: `05_pft_fractions_<type>.png`, plus the
 # difference against degraded, `05b_pft_change_<type>.png` (section 9b).
@@ -624,7 +685,7 @@ for type_index, surface_type in enumerate(SURFACE_TYPES):
                    for label, frac in frac_all_types.items()}
 
     fig_pft = plotting.plot_pft_fraction_maps(
-        frac_fields, gdf,
+        frac_fields, boundaries, map_layers=map_layers,
         save_path=figdir / f"05_pft_fractions_{slug}.png",
         title=f"{surface_type} fraction by scenario",
     )
@@ -636,7 +697,7 @@ for type_index, surface_type in enumerate(SURFACE_TYPES):
 
     if frac_change:
         fig_pft_change = plotting.plot_pft_fraction_change_maps(
-            frac_change, gdf,
+            frac_change, boundaries, map_layers=map_layers,
             save_path=figdir / f"05b_pft_change_{slug}.png",
             title=f"{surface_type} fraction: scenario minus "
                   f"{labels[baseline_id]}",
@@ -679,7 +740,7 @@ HISTORICAL_VARS = ["precip", "runoff", "soil_moisture", "et"]
 historical_daily = {}
 for scenario in scenarios:
     ds = open_historical(cfg, scenario_id=scenario["id"], resolution="daily")
-    ds = clip_to_morondava(ds, gdf)
+    ds = clip_to_morondava(ds, boundaries[analysis_layer], method=clip_method)
     historical_daily[scenario["id"]] = {
         var: metrics.catchment_mean(ds[var]).compute() for var in HISTORICAL_VARS
     }
@@ -772,7 +833,7 @@ fig_rainfall_history = plotting.plot_historical_context(
 # The storyline side: one number, the wettest catchment-mean day in the event
 # window. The wide window is used so the peak cannot fall outside it.
 storyline_peak_rain = float(
-    metrics.max_1day(metrics.catchment_mean(hubs[baseline_id]["precip"]), wide)
+    metrics.max_1day(metrics.catchment_mean(catchments[baseline_id]["precip"]), wide)
 )
 
 # The historical side: the same quantity, once per year, then count how many of
@@ -844,7 +905,7 @@ for metric_label, historical_by_scenario, storyline_getter in [
     ("max 3-day runoff", historical_runoff_max3day,
      lambda sid: scenario_metrics(sid, narrow)["max_3day_runoff"]),
 ]:
-    for sid in hubs:
+    for sid in catchments:
         historical_values = historical_by_scenario[labels[sid]]
         storyline_value = storyline_getter(sid)
         runoff_rows.append({
@@ -865,7 +926,7 @@ runoff_vs_historical.to_csv(tabdir / "storyline_vs_historical_daily.csv", index=
 
 fig_runoff_boxplot = plotting.plot_historical_boxplot(
     {label: values.values for label, values in historical_runoff_max1day.items()},
-    {labels[sid]: scenario_metrics(sid, narrow)["max_1day_runoff"] for sid in hubs},
+    {labels[sid]: scenario_metrics(sid, narrow)["max_1day_runoff"] for sid in catchments},
     save_path=figdir / "04b_historical_runoff_boxplot.png",
     title="Storyline runoff vs each land cover's 1980–2014 record (like-for-like)",
     ylabel="max 1-day catchment runoff (mm/day)",
@@ -925,7 +986,7 @@ def summarise_scenario(sid):
 
 
 # One column per scenario, one row per headline number.
-findings = pd.DataFrame({labels[sid]: summarise_scenario(sid) for sid in hubs}).T
+findings = pd.DataFrame({labels[sid]: summarise_scenario(sid) for sid in catchments}).T
 findings.to_csv(tabdir / "headline_findings.csv")
 
 # Question 1: how the event's rainfall compares with the 35-year record.
@@ -936,7 +997,7 @@ print(f"           {exceeded} of {historical_peak_rain.sizes['year']} observed "
       f"years reach it.\n")
 
 # Question 2: whether each restored cover lowers the peak runoff response.
-for sid in hubs:
+for sid in catchments:
     if sid == baseline_id:
         continue
     change = metrics.compare_to_baseline(

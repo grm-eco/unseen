@@ -11,9 +11,12 @@ regress: notably the end-of-period time fix in `io.py` and the flux-vs-state uni
 rule driven by the `kind` field in `config.yaml`. Append freely. The Results section
 at the end is the running read of what the pilot shows.
 
-Last verified 2026-07-30 against files on disk. Every number recomputed that day,
-not carried forward. `uv run pytest tests/` green (38 passed). Where a figure
-changed the old one is gone. If you re-verify, update this line.
+Last verified 2026-08-03 against files on disk, after the analysis unit moved from
+the ADM2 district to the hydrological catchment. Every result number recomputed
+that day, not carried forward. `uv run pytest tests/` green (50 passed). Where a
+figure changed the old one is gone, except where a district-era number is kept
+and labelled as such, in the soil-defect diagnosis. If you re-verify, update this
+line.
 
 ---
 
@@ -35,9 +38,9 @@ Verified against the new files:
 | check | superseded | corrected |
 |---|---|---|
 | `sm_sat` (porosity) | 91.4% unset (`-1e+10`), 7.7% zero | no sentinels; 0.416-0.599, spatially varying |
-| hub runoff | identically 0 | mean 3.63, peak 115.3 mm/day |
-| hub soil moisture | 0 | 158-1798 mm (~721 mean) |
-| hub ET (from `latent_heat`) | -129 mm/day | +3.74 mm/day |
+| district runoff | identically 0 | mean 3.63, peak 115.3 mm/day |
+| district soil moisture | 0 | 158-1798 mm (~721 mean) |
+| district ET (from `latent_heat`) | -129 mm/day | +3.74 mm/day |
 | baseflow (`sub_surf_roff`, `qbase`) | 0 everywhere | 0.46 mm/day |
 | scenario minus degraded (runoff) | exactly 0 | -5.6% / -4.7% peak 1-day |
 | historical run | monthly, degraded only, same defect | daily, all 3 land covers, 1980-2014 |
@@ -45,9 +48,9 @@ Verified against the new files:
 
 Two structural changes, both simplifications:
 
-- Files arrive already cropped to a 12 x 16 box around the hub, so
+- Files arrive already cropped to a 12 x 16 box, so
   `scripts/subset_to_hub.py` is out of the workflow. Kept for a future full-domain
-  delivery. Hub clip unchanged: 19 cells, all land, same 0.25 degree grid.
+  delivery. The box contains the whole catchment, so nothing is lost by it.
 - Historical is daily for all three land covers. Every storyline metric now has a
   like-for-like historical counterpart, and each cover has its own 35-year
   distribution. The monthly file is superseded (in `data/old/`). Nothing lost: every
@@ -69,11 +72,12 @@ discarded, not reinterpreted.
 Two points were worth making more sharply than "the results look wrong", being the
 strongest evidence a provider could act on:
 
-- ET was not merely negative, it was outside the physical range. Over the hub
+- ET was not merely negative, it was outside the physical range. Over the district
   `latent_heat` reached -3,658 W m-2 (mean -54), giving -129 mm/day in the degraded
   run and -230 mm/day in the historical daily run. Real condensation onto a surface
   is a few tens of W m-2 at most. Not a sign convention to flip; a broken surface
-  energy balance. (Corrected data: +3.74 mm/day over the hub.)
+  energy balance. (Corrected data: +3.74 mm/day over the district, +3.27 over the
+  catchment.)
 - The land covers were bit-identical in every water-balance variable. Over Morondava
   `runoff`, `surf_roff`, `sub_surf_roff` and `smc_tot` differed by exactly 0. ET was
   the only analysis variable responding to land cover at all. (They now differ; see
@@ -135,7 +139,7 @@ differing (`frac` differs by up to 0.46, nearly half a gridbox switching surface
 type). Only `latent_heat` responds, and its mean is negative (condensation), because
 with no soil water there is nothing to evaporate.
 
-Scenario minus degraded over the hub (mm/day, all 211 days, 19 cells):
+Scenario minus degraded over the district (mm/day, all 211 days, 19 cells):
 
 | variable | restored | restored_multi_use |
 |---|---|---|
@@ -226,7 +230,7 @@ A healthy delivery prints `sentinels: 0   zeros: 0` and a range around 0.4 to 0.
     never going to fix it. Still needs reconciling before anyone quotes a headline
     rainfall number.
 - The global precip argmax is a DIFFERENT event: 2011-04-06, ~277 mm/day, offshore
-  north of Morondava. Find t0 within the hub, never with a global `argmax`. (Within
+  north of Morondava. Find t0 within the catchment, never with a global `argmax`. (Within
   Morondava the Feb event is the run maximum, which is why the region-restricted peak
   lands correctly on 2011-02-16.)
 
@@ -237,30 +241,47 @@ A healthy delivery prints `sentinels: 0   zeros: 0` and a range around 0.4 to 0.
 - The corrected delivery is pre-cropped to 12 x 16: lon 42.125-45.875, lat -21.875 to
   -19.125 (cell centres), same 0.25 degree grid. About 45% is ocean (NaN over sea).
   Morondava is coastal, so catchment aggregation must be nan-aware and land-only.
-- Clip counts, re-confirmed on the corrected grid: footprint-intersection
-  (`clip_to_morondava method="intersect"`, the spec's "cells that intersect
-  Morondava") keeps 19 cells, all land. Cell-centre selection (`method="center"`)
-  keeps 8. We default to `intersect`. Neither weights cells by the fraction of their
-  area inside the hub, a possible future refinement.
 - Boundary CRS = model grid CRS = EPSG:4326, so no reprojection before clipping.
 
-### Boundary options: two hydrological polygons available, unused
+### Boundary: the catchment, since 2026-08-03
 
-Delivered alongside the corrected data (2026-07-30), both EPSG:4326, both fully
-inside the cropped domain:
+The analysis unit is the union of the nine HydroBASINS sub-basins. It replaced the
+ADM2 district, which was administrative: a catchment total over it was not a
+catchment total hydrologically.
 
-| shapefile | features | area | grid cells (intersect) |
-|---|---|---|---|
-| `data/Morondava_2` (in use) | 1 ADM2 district | 5,691 km2 | 19, all land |
-| `data/Morondava_Basin` | 1 HydroBASINS polygon | 21,598 km2 | 52, all land |
-| `data/Morondava_subcatchments` | 9 sub-basins (165-6,605 km2) | 21,598 km2 | 51, all land |
+| shapefile | features | area | cells (centre) | cells (intersect) |
+|---|---|---|---|---|
+| `data/Morondava_subcatchments` (in use, dissolved) | 9 sub-basins (165-6,605 km2) | 21,658 km2 | 29 | 51 |
+| `data/Morondava_2` (map reference) | 1 ADM2 district | 5,691 km2 | 8 | 19 |
+| `data/Morondava_Basin` (unused) | 1 HydroBASINS polygon | same area | 29 | 52 |
 
-The analysis stays on the ADM2 district so results stay comparable with earlier runs.
-Know what that means: it is an administrative polygon, so a catchment total over it
-is not a catchment total hydrologically. Switching is a `paths.boundary` edit plus a
-`boundary.name_field`/`name_value` change, since the HydroBASINS files have no
-`shapeName` field. Several subcatchments are smaller than one 0.25 degree grid cell,
-so a per-subcatchment breakdown would rest on 1-3 cells for some.
+All land in every case. All three are EPSG:4326 and fully inside the cropped domain.
+
+Cell selection is by CENTRE, not footprint intersection. At this catchment size the
+choice matters: 29 centre-selected cells span ~20,300 km2, within 6% of the true
+21,658, while 51 footprint-intersected cells span ~35,700 km2, a 65% overshoot.
+Intersection was the right rule for the 5,691 km2 district, where the edge effect
+was minor. It is `boundaries.clip_method` in the config, so testing the sensitivity
+is a one-word edit. Neither rule weights a cell by the fraction of its area inside
+the catchment, still a possible future refinement.
+
+Dissolving needs a repair. Adjacent HydroBASINS polygons do not share edges
+vertex-for-vertex, so `union_all` leaves 63 hairline interior rings, the largest
+2.6e-5 deg2 (0.04% of a grid cell), together 0.007% of the catchment.
+`io._fill_sliver_holes` closes anything under 0.005 deg2 and keeps anything larger,
+which a genuine endorheic hole would be. None here is real: `ENDO` is 0 for all
+nine. Verified the repair does not move the cell count (29 either way) and that
+every sub-basin has exactly zero area outside the union.
+
+Note when checking that yourself: `union.covers(part)` returns False on shared
+boundaries because of floating-point vertex mismatch, even for a perfect union.
+`part.difference(union).area == 0` is the test that means something.
+
+Sub-basins are drawn on maps but never summarised separately: several are smaller
+than one 0.25 degree cell, so a per-sub-basin number would rest on 1-3 cells.
+
+`data/Morondava_Basin` covers the same ground as the dissolved sub-basins and is
+left unused; one file for both the outline and the parts is simpler.
 
 ## Units
 
@@ -276,7 +297,7 @@ so a per-subcatchment breakdown would rest on 1-3 cells for some.
   - Genuinely different fields, not a rename. `config.yaml` keeps `fqw_gb` as
     `et_fqw` so the definitions stay comparable; the notebook writes
     `outputs/tables/et_definition_check.csv`.
-  - On corrected data the two agree closely over the hub (catchment means 3.74 vs
+  - On corrected data the two agree closely over the district (catchment means 3.74 vs
     3.67 mm/day) and both are positive. That agreement is itself independent evidence
     the surface energy balance is healthy. On the superseded delivery both sat around
     -129 mm/day.
@@ -291,7 +312,7 @@ so a per-subcatchment breakdown would rest on 1-3 cells for some.
 ## Field by field: before and after
 
 Left column is the superseded delivery, every symptom traceable to the soil
-ancillary. Right is the corrected files over the hub. Side by side because this is
+ancillary. Right is the corrected files over the district. Side by side because this is
 the fastest way to sanity-check a future delivery.
 
 | field | superseded | corrected |
@@ -300,13 +321,13 @@ the fastest way to sanity-check a future delivery.
 | `sub_surf_roff`, `qbase` | 0 everywhere | 0.46 mm/day catchment mean, baseflow works |
 | `fsat`, `fwetl`, `smc_avail_top`, `fsmc_gb` | 0 everywhere | `fsmc_gb` 0.05-1.0, moisture stress varies |
 | `runoff` | 0 over Morondava; elsewhere == `surf_roff` exactly | peak 115.3 mm/day catchment, responds to land cover |
-| `esoil_gb`, `et_stom_gb` | 0 over the hub | non-zero, soil evaporation and transpiration present |
+| `esoil_gb`, `et_stom_gb` | 0 over the district | non-zero, soil evaporation and transpiration present |
 | ET (both definitions) | negative (net downward moisture flux) | +3.74 / +3.67 mm/day |
 | `precip` | intact, the only variable with real signal | intact, reproduces the same peak exactly |
-| finite-runoff hub cells | 2 of 19 (though 14 are land by `frac`) | 19 of 19 |
+| finite-runoff district cells | 2 of 19 (though 14 are land by `frac`) | 19 of 19 |
 
 That last row was the quickest smoke test of the old defect and is the quickest
-confirmation of the fix. Every hub cell now carries finite runoff.
+confirmation of the fix. Every district cell now carries finite runoff.
 
 One field to watch: `et_stom_gb` (transpiration) has a small negative minimum
 (-0.104 kg m-2 s-1 domain-wide). It does not affect any analysis variable, since ET
@@ -385,7 +406,7 @@ the dump fixed separates them exactly (`metrics.decompose_land_cover_effect`):
 
 Three things to take from it:
 
-1. The headline runoff result is robust. About 93% of the peak-runoff reduction is
+1. The headline runoff result is robust. About 91% of the peak-runoff reduction is
    the land cover acting during the run, not an initialisation artefact. That was a
    legitimate worry and it is now answered.
 2. The dump matters more for accumulated quantities than for peaks: 22% of the
@@ -399,7 +420,7 @@ Three things to take from it:
    effect on antecedent moisture roughly fourfold. Quote the `land_cover` column when
    discussing mechanism.
 
-Initial-condition memory, restored cover, own dump minus common dump (hub catchment
+Initial-condition memory, restored cover, own dump minus common dump (catchment
 soil moisture): -17.0 mm at run start, -7.3 mm at 30 days before t0, -4.0 mm at 60
 days after. Roughly 60% of the initial offset is forgotten over the 4.5-month run,
 but it never fully vanishes, which is why the dump term is small yet non-zero rather
@@ -451,7 +472,41 @@ correct for all of them.
 Trap 2: resample categorical data with MODE, never bilinear. Averaging code 4
 ("Cropland, rainfed") with code 6 ("Deforested evergreen forests") gives code 5
 ("Deforested deciduous forests"), a class that is not there. The script uses
-`-r mode`.
+`-r mode` whenever it resamples at all.
+
+### Export resolution, changed 2026-08-03
+
+`TARGET_RESOLUTION` in the export script is now `None`, keeping the source's native
+~300 m, where it used to downsample to 0.01 degree (~1 km).
+
+The old value was right for what figure 09 used to be: a Madagascar-wide orientation
+map a few hundred pixels wide, on which native resolution was detail no one could
+see. Figure 09 now zooms to the modelled domain, roughly 4 x 3 degrees. At 1 km that
+is 400 x 300 pixels and reads as blocks; at native it is ~1440 x 1080 and reads as a
+landscape.
+
+Not resampling at all is also the safer option, since it cannot invent a class that
+is not in the source. `-r mode` is still applied if a target resolution is set.
+
+`EXTENT` stays at Madagascar (41-51.5E, -26.5 to -11S), deliberately wider than the
+modelled domain, so the exports remain usable if the domain moves. Figure 09 crops at
+plot time via `io.model_domain_extent`, which derives the view from the delivered
+grid so it cannot drift.
+
+Anything in `data/derived/` from before 2026-08-03 is the 1 km vintage. The figure
+renders from it, just softer. Re-run the script to sharpen it.
+
+### Figure 09 carries no model output, since 2026-08-03
+
+It was land cover with each scenario's change in peak 1-day runoff drawn over it.
+Now it is one panel per scenario showing that scenario's own land cover, and nothing
+else, with the catchment, sub-basins, district and coastline over the top.
+
+Two reasons. The panels showed one land cover (the baseline's) for every scenario, so
+the thing the scenarios actually differ in was the one thing not on the page. And a
+0.25 degree runoff field over a ~1 km land-cover map invites a cell-by-cell reading
+that neither resolution supports. The modelled response is in `03_change_*.png`,
+where it has the map to itself.
 
 Minor: the geodatabase and the spreadsheet disagree on capitalisation for at least
 one class (`sparse vegetation …` vs `Sparse vegetation …`), so the name join is
@@ -542,11 +597,16 @@ consistency fixes in `io.py`. `metrics.py`, `events.py` and `plotting.py` needed
 nothing, which is the strongest evidence that building the pipeline against bad data
 was the right call.
 
-Three scenarios load, clip to the 19 hub cells, align on t0, and yield event metrics
-(both windows, grid-cell and catchment scales), scenario-vs-baseline comparisons,
-event time series, spatial change maps, PFT maps, and a 1980-2014 historical section
-with one distribution per land cover. `uv run pytest tests/` is green (38 passed) and
-both run paths, headless `.py` and executed `.ipynb`, produce byte-identical tables.
+Three scenarios load, clip to the 29 catchment cells, align on t0, and yield event
+metrics (both windows, grid-cell and catchment scales), scenario-vs-baseline
+comparisons, event time series, spatial change maps, PFT maps, and a 1980-2014
+historical section with one distribution per land cover. `uv run pytest tests/` is
+green (50 passed) and both run paths, headless `.py` and executed `.ipynb`, produce
+byte-identical tables.
+
+Every number below is over the CATCHMENT, from the 2026-08-03 re-run. The earlier
+figures in this file's diagnosis sections are over the ADM2 district and are kept as
+the record of that diagnosis, not as results.
 
 ### The storyline event is far outside the observed record
 
@@ -556,61 +616,75 @@ fair comparison, not a rhetorical one.
 
 | max 1-day catchment value, degraded cover | rainfall (mm/day) | runoff (mm/day) |
 |---|---|---|
-| historical annual maximum, min across years | 31.2 | 8.1 |
-| historical annual maximum, median across years | 52.6 | 20.7 |
-| historical annual maximum, max across years | 97.9 | 50.4 |
-| storyline event (2011-02-16) | 168.9 | 115.3 |
+| historical annual maximum, min across years | 27.6 | 5.0 |
+| historical annual maximum, median across years | 45.8 | 12.3 |
+| historical annual maximum, max across years | 74.8 | 31.8 |
+| storyline event (2011-02-16) | 123.3 | 68.6 |
 | years (of 35) reaching the storyline value | 0 | 0 |
 
-The event is 1.7x the wettest single day and 2.3x the largest single-day runoff in
-the whole observation-forced record, and roughly 3.2x / 5.6x the respective median
+The event is 1.6x the wettest single day and 2.2x the largest single-day runoff in
+the whole observation-forced record, and roughly 2.7x / 5.6x the respective median
 annual maxima. Zero of 35 years come close on either. That answers the question the
 storyline framing exists to ask.
 
-### Restoration reduces the flood response, by about 5%
+The ratios barely moved when the boundary changed, though every absolute value did.
+Both sides of the comparison are catchment means, so both rescaled together. That is
+the comparison behaving as it should.
 
-The central NBS question, and the first delivery in which it can be posed at all.
-Under the broken ancillary every one of these differences was exactly 0.
+### Restoration reduces the flood response, by about 12%
+
+The central NBS question. Under the broken ancillary every one of these differences
+was exactly 0.
 
 Catchment scale, narrow window `[-10, +20]` days, scenario minus degraded:
 
 | metric | degraded | restored | multi-use |
 |---|---|---|---|
-| max 1-day runoff (mm/day) | 115.31 | 108.90 (-5.6%) | 109.86 (-4.7%) |
-| max 3-day runoff (mm/day) | 68.34 | 64.42 (-5.7%) | 64.99 (-4.9%) |
-| event-total runoff (mm) | 328.10 | 315.45 (-3.9%) | 317.20 (-3.3%) |
-| antecedent soil moisture (mm) | 796.6 | 798.8 (+0.3%) | 799.2 (+0.3%) |
-| mean catchment ET (mm/day) | 3.744 | 3.739 | 3.740 |
+| max 1-day runoff (mm/day) | 68.58 | 60.03 (-12.5%) | 60.86 (-11.2%) |
+| max 3-day runoff (mm/day) | 46.56 | 39.26 (-15.7%) | 39.76 (-14.6%) |
+| event-total runoff (mm) | 236.63 | 207.09 (-12.5%) | 208.67 (-11.8%) |
+| antecedent soil moisture (mm) | 636.8 | 629.8 (-1.1%) | 629.8 (-1.1%) |
+| mean catchment ET (mm/day) | 3.275 | 3.278 | 3.279 |
 
-The signs are consistent with the hypothesised mechanism: restored cover holds
-slightly more water in the soil going into the event and sheds less rainfall as
-surface runoff. Fully restored beats multi-use on every runoff metric by a small but
-consistent margin, which is the ordering the project would expect.
+The runoff signs are consistent with the hypothesised mechanism: restored cover sheds
+less rainfall as surface runoff. Fully restored beats multi-use on every runoff metric
+by a small but consistent margin, the ordering the project would expect.
+
+Antecedent soil moisture needs care, and it is the one place the district-era reading
+was wrong in SIGN. It now comes out lower under restoration (-1.1%), not higher. The
+dump decomposition shows why and shows it is not a contradiction: land cover raises it
+(+1.3%) while the drier restored spin-up lowers it (-2.4%), and the second wins. Read
+the `land_cover` column of `dump_decomposition.csv`, not this row, for what the
+vegetation does. Section 7b of the notebook sets this out.
 
 Spatially the effect is far from uniform. Per-cell change in peak 1-day runoff ranges
--20.6 to +0.7 mm/day (restored) and -17.1 to +1.0 (multi-use), concentrated in the
-eastern inland cells. So a catchment mean of -5% understates what happens where the
-land cover actually changes. Look at the change maps (`03_change_*.png`), not the bar
-chart.
+-42.9 to -0.1 mm/day (restored) and -41.9 to -0.0 (multi-use) within the catchment,
+concentrated in the eastern inland cells. Every catchment cell moves the right way;
+the small positive values in the earlier district-era figures were outside cells. So a
+catchment mean of -12% understates what happens where the land cover actually changes.
+Look at the change maps (`03_change_*.png`), not the bar chart.
 
 ### Restoration also shifts the climatology, not just this event
 
-New, and only possible because the historical run was delivered for all three land
-covers. Median annual maximum 1-day catchment runoff, 1980-2014:
+Only possible because the historical run was delivered for all three land covers.
+Median annual maximum 1-day catchment runoff, 1980-2014:
 
 | land cover | median (mm/day) | max (mm/day) |
 |---|---|---|
-| Current (degraded) | 20.72 | 50.43 |
-| Fully restored | 18.70 (-9.7%) | 47.24 |
-| Restored, multi-use | 18.94 (-8.6%) | 47.64 |
+| Current (degraded) | 12.28 | 31.82 |
+| Fully restored | 9.65 (-21.4%) | 25.15 |
+| Restored, multi-use | 9.85 (-19.8%) | 25.60 |
 
-So the restored covers lower typical annual flood peaks by about 9% across 35 years,
-a larger relative effect than on the extreme storyline event (~5%). Worth stating
-plainly because it cuts against an easy assumption: the benefit of restoration seems
-to attenuate at the extreme end. Under a large enough event the soil saturates
-regardless of cover and the land-cover difference matters less. A hypothesis this
-data supports, not something it proves, but exactly the kind of finding the UNSEEN
-framing exists to surface. Test it across the other four storylines.
+So the restored covers lower typical annual flood peaks by about 20% across 35 years,
+against about 12% on the extreme storyline event. Worth stating plainly because it
+cuts against an easy assumption: the benefit of restoration attenuates at the extreme
+end. Under a large enough event the soil saturates regardless of cover and the
+land-cover difference matters less. A hypothesis this data supports, not something it
+proves, but exactly the kind of finding the UNSEEN framing exists to surface. Test it
+across the other four storylines.
+
+The gap between the two widened on the catchment (was 9% vs 5% over the district),
+so the attenuation reading survived the boundary change and got stronger.
 
 ### Things to be careful about
 
@@ -622,25 +696,33 @@ framing exists to surface. Test it across the other four storylines.
 - Narrow and wide windows give identical peak values, since the peak sits well inside
   `[-10, +20]`, so only the event totals differ. Correct behaviour, not a bug, but it
   means the two windows are not independent evidence.
-- About 5% is a modest effect. Consistent and correctly signed, but weigh it against
-  the unweighted-clip caveat below and confirm on a second storyline before quoting it
-  anywhere.
+- About 12% is a real but single-storyline effect. Consistent and correctly signed,
+  but weigh it against the unweighted-clip caveat below and confirm on a second
+  storyline before quoting it anywhere.
+- The reduction more than doubled when the analysis moved from the district to the
+  catchment (~5% to ~12.5%). Same model output, different averaging area: the
+  district sits over the lower catchment, and the land-cover change is concentrated
+  in the eastern inland cells the district excluded. A reminder that "the catchment
+  average" is a choice, and that the choice is worth stating whenever the number is.
 
 ### Open caveats
 
-1. Rainfall magnitude gap: 218 nominal against 197.4 on-grid peak cell / 168.9
+1. Rainfall magnitude gap: 218 nominal against 197.4 on-grid peak cell / 123.3
    catchment mean. Unresolved and unrelated to the soil defect, since the corrected
-   delivery reproduces the on-grid figures exactly. Most likely the native SEAS5.1
+   delivery reproduces the on-grid figures exactly. The peak CELL is unchanged by the
+   boundary switch (same cell); only the catchment mean moved, from 168.9, the larger
+   and drier catchment averaging the storm down. Most likely the native SEAS5.1
    (~0.4 degree) grid before conservative regridding, or a pre-regridding
    bias-adjustment step. Reconcile before quoting a headline rainfall number.
 2. `restored_multi_use` to `approp_combos` mapping is inferred, not stated by the
    provider. Everything in the multi-use column depends on it. Confirm.
-3. Clipping is unweighted footprint-intersection (19 cells) over an administrative
-   polygon. Cells are cos-lat area-weighted but NOT weighted by fractional overlap
-   with the hub, so partial and coastal edge cells count in full. For a catchment only
-   ~8 cells in area this over-samples the margins. Two hydrological boundaries were
-   delivered and are unused (see "Grid and geometry"). Revisit if catchment-average
-   magnitudes, rather than relative differences, start to matter.
+3. Clipping is unweighted cell-centre selection (29 cells). Cells are cos-lat
+   area-weighted but NOT weighted by fractional overlap with the catchment, so a cell
+   straddling the divide counts in full or not at all. At 29 cells over 21,658 km2 the
+   errors largely cancel (the selected cells span ~20,300 km2, 6% low) far better than
+   footprint intersection would (~35,700 km2, 65% high), but fractional-area weighting
+   remains the honest refinement. Revisit if catchment-average magnitudes, rather than
+   relative differences, start to matter.
 4. PFT-map surface-type order: the `rst_pft_fractions_*.tif` files carry explicit band
    descriptions, so the order is recorded in `config.yaml` (`surface_types`) rather
    than assumed. It has NOT been independently confirmed against the model's `frac`
