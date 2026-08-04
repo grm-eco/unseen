@@ -12,11 +12,11 @@ rule driven by the `kind` field in `config.yaml`. Append freely. The Results sec
 at the end is the running read of what the pilot shows.
 
 Last verified 2026-08-03 against files on disk, after the analysis unit moved from
-the ADM2 district to the hydrological catchment. Every result number recomputed
-that day, not carried forward. `uv run pytest tests/` green (50 passed). Where a
-figure changed the old one is gone, except where a district-era number is kept
-and labelled as such, in the soil-defect diagnosis. If you re-verify, update this
-line.
+the ADM2 district to the hydrological catchment and the runoff mechanism was
+re-derived (see "Mechanism"). Every result number recomputed that day, not carried
+forward. `uv run pytest tests/` green (55 passed). Where a figure changed the old one
+is gone, except where a district-era number is kept and labelled as such, in the
+soil-defect diagnosis and in "Mechanism". If you re-verify, update this line.
 
 ---
 
@@ -601,7 +601,7 @@ Three scenarios load, clip to the 29 catchment cells, align on t0, and yield eve
 metrics (both windows, grid-cell and catchment scales), scenario-vs-baseline
 comparisons, event time series, spatial change maps, PFT maps, and a 1980-2014
 historical section with one distribution per land cover. `uv run pytest tests/` is
-green (50 passed) and both run paths, headless `.py` and executed `.ipynb`, produce
+green (55 passed) and both run paths, headless `.py` and executed `.ipynb`, produce
 byte-identical tables.
 
 Every number below is over the CATCHMENT, from the 2026-08-03 re-run. The earlier
@@ -646,16 +646,15 @@ Catchment scale, narrow window `[-10, +20]` days, scenario minus degraded:
 | antecedent soil moisture (mm) | 636.8 | 629.8 (-1.1%) | 629.8 (-1.1%) |
 | mean catchment ET (mm/day) | 3.275 | 3.278 | 3.279 |
 
-The runoff signs are consistent with the hypothesised mechanism: restored cover sheds
-less rainfall as surface runoff. Fully restored beats multi-use on every runoff metric
-by a small but consistent margin, the ordering the project would expect.
+Restored cover sheds less rainfall as surface runoff. Fully restored beats multi-use
+on every runoff metric by a small but consistent margin, the ordering the project
+would expect.
 
-Antecedent soil moisture needs care, and it is the one place the district-era reading
-was wrong in SIGN. It now comes out lower under restoration (-1.1%), not higher. The
-dump decomposition shows why and shows it is not a contradiction: land cover raises it
-(+1.3%) while the drier restored spin-up lowers it (-2.4%), and the second wins. Read
-the `land_cover` column of `dump_decomposition.csv`, not this row, for what the
-vegetation does. Section 7b of the notebook sets this out.
+Antecedent soil moisture is the one row that does NOT read as it appears, and the one
+place the district-era reading was wrong in sign. It now comes out lower under
+restoration (-1.1%), not higher. Do not read that as the mechanism failing, and do not
+read the old positive value as the mechanism working. See "Mechanism" below, which
+tests the whole causal chain rather than this one number.
 
 Spatially the effect is far from uniform. Per-cell change in peak 1-day runoff ranges
 -42.9 to -0.1 mm/day (restored) and -41.9 to -0.0 (multi-use) within the catchment,
@@ -742,3 +741,150 @@ so the attenuation reading survived the boundary change and got stronger.
 scenarios that would test whether badly chosen restoration makes flooding worse, the
 null that gives the positive results above their meaning. Until they land, this
 analysis can say restoration helps, but not that all planting helps.
+
+---
+
+## Mechanism
+
+Why runoff falls under the restored covers. Investigated 2026-08-03, after the
+antecedent-soil-moisture evidence changed sign when the analysis moved from the ADM2
+district to the catchment.
+
+The short version: restoration does not increase how much water the soil can hold. It
+increases how fast water can enter the soil. Under an extreme storm the degraded
+catchment sheds rain it cannot absorb quickly enough, and the restored catchment takes
+more of the same storm into storage.
+
+### The original claim, and what was wrong with it
+
+The working explanation was that restoration raises infiltration and soil water
+holding capacity, validated by higher antecedent soil water under both restored
+covers. Two problems.
+
+First, the validation flipped sign with the boundary change. Same model output, same
+code, different averaging area:
+
+| analysis unit | restored | multi-use |
+|---|---|---|
+| catchment, centre (current) | -6.9 mm (-1.09%) | -7.0 mm (-1.10%) |
+| catchment, intersect | -5.2 mm (-0.76%) | -5.2 mm (-0.76%) |
+| ADM2 district (superseded) | +2.2 mm (+0.27%) | +2.6 mm (+0.32%) |
+
+The district-era evidence was thin either way: +2.2 mm on a base of 797 mm.
+
+Second, and decisive: soil water holding capacity CANNOT differ between these runs.
+All soil hydraulic ancillaries are bit-identical across the three scenarios, `max|diff|`
+exactly 0 on every one of `sm_sat`, `sm_crit`, `sm_wilt`, `satcon`, `sathh`, `b`,
+`hcap`, `hcon`. The runs share a single soil ancillary. Only `frac` differs, by up to
+0.65. So no result here can be attributed to a change in soil properties, whatever the
+antecedent numbers had shown.
+
+Verify it on a future delivery before trusting any soil-property explanation:
+
+```python
+import numpy as np, xarray as xr
+a = xr.open_dataset("data/seas5.1_adj_current_withoutTriff_withAdjCurrDump.Daily.nc")
+b = xr.open_dataset("data/seas5.1_restored_withoutTriff_withResDump.Daily.nc")
+for v in ["sm_sat", "sm_crit", "sm_wilt", "satcon", "sathh", "b"]:
+    print(v, float(np.nanmax(np.abs(a[v].values - b[v].values))))
+```
+
+### The cover does hold more water: the headline number conflates two effects
+
+Antecedent soil moisture mixes what the vegetation does with what its spin-up did. The
+dump-sensitivity run separates them, by giving restored cover the degraded run's
+initial state:
+
+| run | antecedent SM (mm) | surface runoff (mm) | peak 1-day (mm/day) |
+|---|---|---|---|
+| degraded cover, degraded dump | 636.8 | 212.6 | 68.6 |
+| restored cover, degraded dump | 645.1 (+8.3) | 189.3 | 60.8 |
+| restored cover, own dump | 629.8 (-6.9) | 184.4 | 60.0 |
+
+Hold the starting soil water fixed and restored cover carries 8.3 mm MORE. Its own run
+starts about 15 mm drier because decades of spin-up under trees settled at a drier
+equilibrium. Net -6.9. The original claim survives when tested against the common
+dump; it was being measured with a comparison that folds in the spin-up.
+
+### What actually reduces the runoff: infiltration-excess
+
+Splitting surface runoff with `sat_excess_roff`. Event totals over the narrow window,
+catchment mm:
+
+| | surface runoff | saturation-excess | infiltration-excess |
+|---|---|---|---|
+| degraded | 212.6 | 77.5 | 135.1 |
+| restored | 184.4 (-28.1) | 80.4 (+2.9) | 104.0 (-31.1) |
+| multi-use | 186.0 (-26.6) | 80.0 (+2.5) | 106.0 (-29.1) |
+
+The whole reduction is infiltration-excess (Hortonian) runoff. Saturation-excess goes
+slightly UP, and the saturated fraction barely moves (`fsat` 0.1928 to 0.1906). That is
+what enhanced infiltration predicts: more rain gets in, so less runs off during the
+intense hours, and the wetter soil afterwards produces marginally more saturation
+excess.
+
+Of the -29.5 mm total runoff change, -28.1 is surface and -1.4 subsurface. ET rises
+only +2.2 mm, so interception and evaporation are not the route either.
+
+Where the water goes, catchment-mean soil water through the event:
+
+| | day -10 | day +20 | gain |
+|---|---|---|---|
+| degraded | 618.0 | 781.3 | +163.3 |
+| restored | 610.5 | 789.5 | +179.0 |
+
+Restored starts 7.5 mm drier and ends 8.2 mm wetter, absorbing 15.7 mm more of the
+same rainfall. That single line is the mechanism: the antecedent state is worse and the
+outcome is better.
+
+### The route is the surface type
+
+Catchment-mean fraction, cos-lat weighted over the 29 cells:
+
+| surface type | degraded | restored | change | multi-use change |
+|---|---|---|---|---|
+| all tree types | 0.267 | 0.576 | +0.309 | +0.280 |
+| bare soil | 0.120 | 0.003 | -0.117 | -0.117 |
+| evergreen shrub | 0.125 | 0.034 | -0.091 | -0.084 |
+| C3 + C4 grass | 0.261 | 0.134 | -0.128 | -0.103 |
+
+JULES sets the maximum surface infiltration rate as a per-surface-type enhancement
+factor times `satcon`, ranking trees above grass and shrub and bare soil lowest.
+Near-eliminating bare soil and converting a third of the catchment to trees raises the
+effective infiltration rate without touching `satcon`, which is exactly the signature
+in the runoff split above.
+
+Flagged honestly: the enhancement factor is a JULES parameter, not a field in these
+outputs, so it could not be read back and checked. It is an inference from the model
+formulation that fits the evidence. Everything above it is measured.
+
+### How to state it
+
+> Restoration does not increase how much water the soil can hold, since the soil is
+> identical in every scenario. It increases how fast water can enter the soil, by
+> replacing bare ground and grass with trees. Under an extreme storm the degraded
+> catchment sheds rain it cannot absorb fast enough; the restored catchment takes
+> about 16 mm more of the same storm into storage and sheds 28 mm less as
+> infiltration-excess runoff. It enters the event slightly drier, because decades of
+> tree transpiration lower the equilibrium soil water, a separate effect that partly
+> offsets the benefit.
+
+Antecedent soil moisture was the wrong test throughout. Enhanced infiltration predicts
+wetter soil AFTER rain, not before it. Use the surface / saturation-excess split, and
+the soil water gained across the event, and read antecedent moisture only from the
+`land_cover` column of `dump_decomposition.csv`.
+
+### Two caveats on this investigation
+
+`et_stom_gb` is unusable in this delivery. Minimum -0.1044 kg m-2 s-1, about
+-9,000 mm/day, across 17,421 points, and with many distinct values so it is not a
+sentinel that masking would catch. No result depends on it: it is not in the
+`variables` block of `config.yaml`, and the ET used everywhere is derived from
+`latent_heat`. Do not reach for it as a transpiration diagnostic without checking it
+again.
+
+The event water budget does not close exactly, around 50 mm unaccounted in both
+scenarios and similar in each, most likely canopy storage or the depth of the column
+`smc_tot` covers. None of the numbers above depend on closure, since they are direct
+measurements rather than residuals, and the scenario differences are consistent to
+about 12 mm. Worth resolving before quoting a full water balance.
