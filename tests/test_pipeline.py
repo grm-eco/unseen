@@ -11,7 +11,8 @@ import xarray as xr
 
 from src.io import (load_config, _validate_config, _mask_missing_data_sentinel,
                     _normalise_time_to_period_start, available_scenarios,
-                    available_historical_runs, open_lsm, load_boundary,
+                    available_historical_runs, available_storylines,
+                    pilot_storyline, open_lsm, open_scenario, load_boundary,
                     load_map_boundaries, analysis_boundary_name)
 from src.events import add_days_from_t0, select_window, find_rainfall_peak
 from src import metrics
@@ -78,17 +79,78 @@ def test_unavailable_scenarios_are_skipped_not_required():
     """A scenario that has not been delivered must not block the whole pipeline.
 
     The July 2026 delivery withdrew the two afforestation runs; the config still
-    lists them so the 5-land-cover experiment stays described in one place.
+    lists them so the 5-land-cover experiment stays described in one place. No
+    storyline names a file for them, and that must not be an error.
     """
     cfg = load_config()
     available = {s["id"] for s in available_scenarios(cfg)}
     listed = {s["id"] for s in cfg["scenarios"]}
     assert available < listed, "expected some scenarios to be undelivered"
-    # Files for undelivered scenarios genuinely do not exist, yet validation passed
-    # in the fixture above — that IS the behaviour under test.
-    for scenario in cfg["scenarios"]:
-        if not scenario.get("available", True):
-            assert not scenario["path"].exists()
+    # Undelivered land covers appear in no storyline's `runs`, yet validation passed
+    # in load_config above — that IS the behaviour under test.
+    undelivered = listed - available
+    for storyline in cfg["storylines"]:
+        assert not (undelivered & set(storyline["run_paths"]))
+
+
+def test_unavailable_storylines_are_skipped_not_required():
+    """An undelivered event must not block the pipeline.
+
+    Deliberately SYNTHETIC: it marks a delivered storyline unavailable and strips its
+    runs, rather than relying on one being undelivered in the real config. All seven
+    catalogue events are in hand as of 2026-08-05, so a test written against the
+    delivery would have started passing vacuously (or failing) the moment they landed,
+    which is exactly when the skip mechanism stops being exercised and starts being
+    assumed. The mechanism has to keep working for the next delivery gap.
+    """
+    cfg = load_config()
+    victim = available_storylines(cfg)[-1]
+    victim["available"] = False
+    victim["run_paths"] = {}
+    victim.pop("runs", None)
+
+    # Skipped by the loader...
+    assert victim["id"] not in {s["id"] for s in available_storylines(cfg)}
+    # ...not existence-checked by validation, even though it now names no files...
+    _validate_config(cfg)
+    # ...and refused by name rather than opening the wrong file.
+    with pytest.raises(FileNotFoundError, match="available: false"):
+        open_scenario(cfg, "degraded", victim["id"])
+
+
+def test_available_storylines_excludes_the_pilot_by_default():
+    """The pilot is a superseded realisation, not one of the seven catalogue events.
+
+    Notebook 02 iterates the catalogue and must not silently pick it up; notebook 01
+    asks for it by flag.
+    """
+    cfg = load_config()
+    catalogue = {s["id"] for s in available_storylines(cfg)}
+    with_pilot = {s["id"] for s in available_storylines(cfg, include_pilot=True)}
+    assert with_pilot - catalogue == {pilot_storyline(cfg)["id"]}
+    assert not any(s.get("is_pilot") for s in available_storylines(cfg))
+
+
+def test_every_available_storyline_names_every_available_scenario():
+    """A run is a (land cover, event) pair, so the config must name all of them.
+
+    This is the check that catches a delivery arriving with one land cover missing
+    for one event, which would otherwise surface as a KeyError deep in a notebook.
+    """
+    cfg = load_config()
+    scenario_ids = {s["id"] for s in available_scenarios(cfg)}
+    for storyline in available_storylines(cfg, include_pilot=True):
+        assert scenario_ids <= set(storyline["run_paths"]), storyline["id"]
+        for path in storyline["run_paths"].values():
+            assert path.exists(), path
+
+
+def test_validation_rejects_a_storyline_missing_a_delivered_scenario():
+    cfg = load_config()
+    storyline = available_storylines(cfg)[0]
+    storyline["run_paths"].pop("restored")
+    with pytest.raises(ValueError, match="names no file for scenario"):
+        _validate_config(cfg)
 
 
 def test_validation_rejects_unavailable_baseline():
@@ -768,3 +830,140 @@ def test_catchment_mean_is_nan_aware():
     da.attrs["units"] = "mm/day"
     result = metrics.catchment_mean(da)  # returns a (length-1) time series
     assert float(result.isel(time=0)) == pytest.approx(3.0)
+
+
+# --- sub-basin aggregation ------------------------------------------------
+def _tiny_grid(values, lon0=44.0, lat0=-20.0, cell=0.25):
+    """A 2 x 2 model-shaped field with 2-D lat/lon coords, like the JULES output."""
+    values = np.asarray(values, float)
+    n_row, n_col = values.shape
+    lon = np.tile(lon0 + cell * np.arange(n_col), (n_row, 1))
+    lat = np.tile((lat0 - cell * np.arange(n_row))[:, None], (1, n_col))
+    da = xr.DataArray(values, dims=("y", "x"),
+                      coords={"longitude": (("y", "x"), lon),
+                              "latitude": (("y", "x"), lat)})
+    da.attrs["units"] = "mm/day"
+    return da
+
+
+def _basins(boxes, cell=0.25):
+    """A GeoDataFrame of sub-basins with the `subcatchment` column the code needs."""
+    import geopandas as gpd
+    import shapely
+    return gpd.GeoDataFrame(
+        {"subcatchment": [f"SB{i + 1}" for i in range(len(boxes))]},
+        geometry=[shapely.box(*box) for box in boxes], crs="EPSG:4326")
+
+
+def test_subcatchment_weights_are_the_overlap_area():
+    """A basin covering exactly half of one cell must weight it at half its area."""
+    field = _tiny_grid([[1.0, 1.0]])
+    # Cell 0 is centred on (44.0, -20.0), so its footprint spans 43.875-44.125 in
+    # longitude and -20.125 to -19.875 in latitude. This box takes the eastern half
+    # of it in longitude, spans it fully in latitude, and stops exactly on cell 1's
+    # western edge so it picks up none of that cell.
+    weights = metrics.subcatchment_weights(field, _basins([(44.0, -20.5, 44.125, -19.5)]))
+    cell_area = 0.25 * 0.25 * np.cos(np.deg2rad(-20.0))
+    assert float(weights.isel(subcatchment=0, y=0, x=0)) == pytest.approx(
+        cell_area / 2, rel=1e-6)
+    assert float(weights.isel(subcatchment=0, y=0, x=1)) == 0.0
+
+
+def test_subcatchment_weights_split_a_shared_cell_between_basins():
+    """Two basins meeting inside one cell each get their share, not the whole cell.
+
+    Footprint intersection would give both of them the entire cell, double-counting
+    it; that is the failure mode fractional weighting exists to avoid.
+    """
+    field = _tiny_grid([[1.0, 1.0]])
+    # Together these two tile cell 0's footprint exactly, meeting down its middle.
+    west = (43.875, -20.5, 44.0, -19.5)
+    east = (44.0, -20.5, 44.125, -19.5)
+    weights = metrics.subcatchment_weights(field, _basins([west, east]))
+    shared = weights.isel(y=0, x=0).values
+    assert shared[0] == pytest.approx(shared[1], rel=1e-6)
+    cell_area = 0.25 * 0.25 * np.cos(np.deg2rad(-20.0))
+    assert shared.sum() == pytest.approx(cell_area, rel=1e-6)
+
+
+def test_subcatchment_weights_exclude_nan_cells():
+    """Ocean and outside-the-clip cells are NaN and must carry no weight.
+
+    Otherwise a coastal basin's mean would be diluted by sea cells that overlap it
+    geometrically but hold no land-surface data.
+    """
+    field = _tiny_grid([[1.0, np.nan]])
+    covers_both = (43.8, -20.4, 44.4, -19.8)
+    weights = metrics.subcatchment_weights(field, _basins([covers_both]))
+    assert float(weights.isel(subcatchment=0, y=0, x=0)) > 0
+    assert float(weights.isel(subcatchment=0, y=0, x=1)) == 0.0
+
+
+def test_subcatchment_mean_matches_catchment_mean_on_whole_cells():
+    """With every cell wholly inside one basin, the two rules must agree.
+
+    They weight differently (overlap area x cos lat vs cos lat), but when every
+    overlap is a whole cell the extra factor is constant and divides out. Anchors
+    the new path against the one the pilot already trusts.
+    """
+    field = _tiny_grid([[2.0, 6.0]])
+    series = field.expand_dims(time=[np.datetime64("2011-02-16")])
+    weights = metrics.subcatchment_weights(
+        field, _basins([(43.8, -20.4, 44.4, -19.8)]))
+    by_basin = metrics.subcatchment_mean(series, weights)
+    assert float(by_basin.isel(subcatchment=0, time=0)) == pytest.approx(
+        float(metrics.catchment_mean(series).isel(time=0)), rel=1e-9)
+
+
+def test_subcatchment_mean_survives_a_basin_with_no_cell_centre():
+    """The regression this whole approach exists to prevent.
+
+    Two of the nine Morondava sub-basins are smaller than a 0.25 degree cell and
+    contain no cell centre, so centre selection gives them zero cells and a NaN
+    metric. Fractional weighting must still return a finite value.
+    """
+    import shapely
+    field = _tiny_grid([[4.0, 9.0]])
+    # Wholly inside cell 0's footprint (43.875-44.125, -20.125 to -19.875) and
+    # containing neither cell centre.
+    tiny = (43.90, -20.10, 43.95, -20.05)
+    assert not shapely.box(*tiny).contains(shapely.Point(44.0, -20.0))
+    series = field.expand_dims(time=[np.datetime64("2011-02-16")])
+    weights = metrics.subcatchment_weights(field, _basins([tiny]))
+    value = float(metrics.subcatchment_mean(series, weights).isel(subcatchment=0,
+                                                                 time=0))
+    assert np.isfinite(value)
+    assert value == pytest.approx(4.0)  # only cell 0 overlaps it
+
+
+def test_subcatchment_parts_sum_to_their_union():
+    """The nine basin weight fields must add up to the union's, cell by cell.
+
+    This is what makes a whole-catchment number the aggregate of the sub-basin
+    numbers rather than a differently-defined quantity.
+
+    Tolerance, not equality: dissolving the real sub-basins fills 63 hairline
+    interior slivers (io._fill_sliver_holes), so the union polygon is very slightly
+    larger than the parts. Together those are 0.007% of the catchment.
+    """
+    cfg = load_config()
+    from src.io import load_subcatchments, clip_to_morondava
+    boundaries = load_map_boundaries(cfg)
+    subcatchments = load_subcatchments(cfg)
+    storyline = available_storylines(cfg)[0]
+    baseline_id = next(s["id"] for s in cfg["scenarios"] if s.get("is_baseline"))
+
+    clipped = clip_to_morondava(
+        open_scenario(cfg, baseline_id, storyline["id"]),
+        boundaries[analysis_boundary_name(cfg)],
+        method=cfg["boundaries"]["subcatchment_clip_method"])
+    field = clipped["runoff"].isel(time=0)
+
+    parts = metrics.subcatchment_weights(field, subcatchments).sum("subcatchment")
+    union = metrics.subcatchment_weights(
+        field, boundaries[analysis_boundary_name(cfg)].assign(subcatchment=["all"])
+    ).isel(subcatchment=0)
+    assert float(np.abs(parts - union).max()) < 1e-4
+    # And every basin actually draws on some cells, including the two smallest.
+    counts = (metrics.subcatchment_weights(field, subcatchments) > 0).sum(("y", "x"))
+    assert int(counts.min()) > 0

@@ -21,15 +21,15 @@
 # 2010-10-01; rainfall peak t0 = 2011-02-16, a Mozambique Channel tropical cyclone)
 # under several land covers, against the 1980-2014 historical record.
 #
-# Pilot: three of five land covers (two afforestation runs withdrawn), one of five
-# storylines. Scaffold code, so the full 5 x 5 experiment is a `config.yaml` edit, not
-# a rewrite. Undelivered runs stay listed with `available: false`, and are skipped.
+# Pilot scope: three of five land covers (two afforestation runs withdrawn), one
+# storyline. Scaffold code, so growing the experiment is a `config.yaml` edit, not a
+# rewrite. Undelivered runs stay listed with `available: false` and are skipped.
 #
 # > 1. Documented peak rainfall (218 mm/day) does not reproduce on-grid (197.4 peak
 # >    cell, 123.3 catchment mean). Probably native-resolution or pre-regridding
 # >    preprocessing. Reconcile before quoting a headline number.
-# > 2. `restored_multi_use` to `approp_combos` file mapping inferred from the
-# >    filename, not stated by the provider
+# > 2. `restored_multi_use` to `approp_combos` file mapping inferred from the filename,
+# >    not stated by the provider.
 # >
 # > `data_notes.md` keeps the full diagnosis.
 
@@ -58,7 +58,7 @@ import pandas as pd
 import xarray as xr
 
 from src.io import (load_config, load_map_boundaries, analysis_boundary_name,
-                    open_scenario, open_historical,
+                    open_scenario, open_historical, pilot_storyline,
                     open_driving, clip_to_morondava, available_scenarios,
                     open_dump_sensitivity, available_dump_sensitivity_runs,
                     open_land_cover_map, load_land_cover_classes,
@@ -79,7 +79,11 @@ from src import metrics, plotting
 # Read and validate the config, then pull out the settings used repeatedly below:
 # the storyline, its t0, and the two event windows.
 cfg = load_config()
-storyline = cfg["storylines"][0]
+# By flag, not by position. Since the seven-event catalogue landed, `storylines` is a
+# list of eight and this notebook analyses exactly one of them: the pilot realisation,
+# superseded by the catalogue but written up here. `cfg["storylines"][0]` would silently
+# repoint this notebook at a catalogue event if the list were ever reordered.
+storyline = pilot_storyline(cfg)
 t0 = storyline["t0"]
 narrow, wide = cfg["windows"]["narrow"], cfg["windows"]["wide"]
 
@@ -105,8 +109,8 @@ if pending:
 # %% [markdown]
 # ### A small dask cluster
 # Domain is tiny, so this mostly exposes the dashboard. `processes=False` keeps
-# everything in-process, the simplest headless-safe choice. Swap for a full
-# `LocalCluster` when domain or ensemble grows.
+# everything in-process, the simplest headless-safe choice. Swap for a `LocalCluster`
+# when domain or ensemble grows.
 
 # %%
 from dask.distributed import Client
@@ -131,12 +135,12 @@ except Exception as exc:  # never let the cluster block the analysis
 # | `subcatchments` | reference | the 9 HydroBASINS sub-basins, drawn as outlines |
 # | `municipal` | reference | Morondava ADM2 district, 5,691 km2 |
 #
-# The catchment replaced the district as the analysis unit. The district is a
-# political boundary, so a catchment total over it was not a catchment total of
-# anything. It stays on the maps so results remain locatable against earlier runs.
+# The catchment replaced the district as analysis unit: the district is political, so a
+# catchment total over it was not a catchment total of anything. It stays on the maps
+# so results remain locatable against earlier runs.
 #
-# Sub-basins are drawn but never summarised separately: several are smaller than one
-# 0.25 degree grid cell, so a per-sub-basin number would rest on 1-3 cells.
+# Sub-basins are drawn but never summarised separately here: several are smaller than
+# one 0.25 degree cell, so a per-sub-basin number would rest on 1-3 cells.
 
 # %%
 # Load every layer named in the config. `boundaries` goes to every map function;
@@ -172,26 +176,23 @@ print(f"dissolve: {filled} sliver gaps between sub-basins filled "
 # %% [markdown]
 # ## 3. Load the delivered scenarios, convert units, clip to the catchment
 #
-# `open_scenario` renames variables to hydrology names, converts fluxes to mm/day
-# (soil-moisture states stay in mm), derives ET from latent heat, masks the `-1e+10`
-# ancillary sentinel, fixes end-of-period time stamps.
-# `clip_to_morondava(method="center")` keeps cells whose centre falls inside the
-# catchment: 29 cells, ~20,300 km2, within 6% of the true 21,658. All lazy and
-# chunked.
+# `open_scenario`: hydrology variable names, fluxes to mm/day (soil-moisture states
+# stay mm), ET derived from latent heat, `-1e+10` ancillary sentinel masked,
+# end-of-period time stamps fixed. `clip_to_morondava(method="center")` keeps cells
+# whose centre falls inside the catchment: 29 cells, ~20,300 km2, within 6% of the true
+# 21,658. All lazy and chunked.
 #
-# Footprint intersection (`method="intersect"`) would keep 51 cells spanning
-# ~35,700 km2, a 65% overshoot. That rule was right for the much smaller district
-# the pilot started on, where the edge effect was minor. It is a config edit
-# (`boundaries.clip_method`) if you want to test the sensitivity.
+# Footprint intersection (`method="intersect"`) would keep 51 cells spanning ~35,700
+# km2, a 65% overshoot. That rule suited the much smaller district this pilot started
+# on, where the edge effect was minor. Testing the sensitivity is a config edit
+# (`boundaries.clip_method`).
 #
 # The sentinel mask is a guard now, not a repair: corrected files contain no `-1e+10`
-# points. It stays because it costs nothing, no real hydrological quantity comes
-# within nine orders of magnitude of that value, and it catches a regression in a
-# future delivery immediately.
+# points. It stays because it costs nothing, no real hydrological quantity comes within
+# nine orders of magnitude of that value, and it catches a regression immediately.
 #
-# Delivery arrives already cropped to a 12 x 16 box, which contains the whole
-# catchment (43.46-45.55 E, -21.53 to -19.64), so the one-time
-# `scripts/subset_to_hub.py` step is gone.
+# Delivery arrives cropped to a 12 x 16 box containing the whole catchment (43.46-45.55
+# E, -21.53 to -19.64), so the one-time `scripts/subset_to_hub.py` step is gone.
 
 # %%
 # Two dicts per scenario, and the difference between them matters:
@@ -206,7 +207,9 @@ print(f"dissolve: {filled} sliver gaps between sub-basins filled "
 domains = {}
 catchments = {}
 for scenario in scenarios:
-    ds = open_scenario(cfg, scenario["id"])
+    # Both ids: a run is a (land cover, event) pair, and the file lives under this
+    # storyline's `runs` block in the config.
+    ds = open_scenario(cfg, scenario["id"], storyline["id"])
     domains[scenario["id"]] = add_days_from_t0(ds, t0)
     clipped = clip_to_morondava(ds, boundaries[analysis_layer], method=clip_method)
     catchments[scenario["id"]] = add_days_from_t0(clipped, t0)
@@ -222,16 +225,16 @@ print(f"loaded {len(catchments)} scenarios; {n_cells} grid cells in the catchmen
 # %% [markdown]
 # ### Evapotranspiration: two definitions, cross-checked
 #
-# JULES does not output ET. Provider specifies `ET = latent_heat / 2454000` (W m-2
-# over J kg-1 gives kg m-2 s-1, then mm/day), which `et` holds. The earlier pipeline
-# used `fqw_gb`, gridbox moisture flux from the surface, kept here as `et_fqw`.
-# Different fields, so the switch is a real change of definition. This cell records
-# the difference.
+# JULES does not output ET. Provider specifies `ET = latent_heat / 2454000` (W m-2 over
+# J kg-1 gives kg m-2 s-1, then mm/day), held in `et`. The earlier pipeline used
+# `fqw_gb`, gridbox moisture flux from the surface, kept here as `et_fqw`. Different
+# fields, so the switch is a real change of definition. This cell records the
+# difference.
 #
 # On corrected data both are positive and agree closely, catchment means around
 # 3.7 mm/day: an independent check that the surface energy balance is healthy. Under
 # the broken ancillary both came out near -129 mm/day, not a sign convention to flip
-# but a physically impossible latent heat flux, since there was no soil water to
+# but a physically impossible latent heat flux, there being no soil water to
 # evaporate.
 
 # %%
@@ -255,15 +258,15 @@ et_check
 # ## 4. Sanity-check the grid, and confirm t0 is the rainfall peak
 #
 # Map the full delivered domain with every boundary layer, then confirm t0 from the
-# rainfall peak within the catchment. Never a global argmax: the domain-wide maximum
-# is an unrelated offshore event on 2011-04-06.
+# rainfall peak within the catchment. Never a global argmax: the domain-wide maximum is
+# an unrelated offshore event on 2011-04-06.
 #
-# Map shows the whole 12 x 16 box, not the clip, so the catchment reads in context.
+# The map shows the whole 12 x 16 box, not the clip, so the catchment reads in context.
 # The clip is checked numerically instead, by section 3's cell count.
 #
-# This figure carries the boundary legend, so it is where the line convention is set
-# for every map below: coastline grey, district dashed purple, sub-basins thin blue,
-# catchment thick blue.
+# This figure carries the boundary legend, setting the line convention for every map
+# below: coastline grey, district dashed purple, sub-basins thin blue, catchment thick
+# blue.
 
 # %%
 # Rainfall over the full domain on t0 itself, all boundaries drawn, so they can be
@@ -346,9 +349,9 @@ fig_event_series = plotting.plot_event_timeseries(
 # Per scenario and window: peak 1-day and centred 3-day runoff, event-total runoff,
 # runoff-peak lag behind rainfall, antecedent soil moisture.
 #
-# Lag is a result, never an assumption. t0 is fixed by rainfall, so wherever the
-# runoff peak lands is what the model produced. Expect it short at daily resolution in
-# a catchment this small and flashy.
+# Lag is a result, never an assumption. t0 is fixed by rainfall, so wherever the runoff
+# peak lands is what the model produced. Expect it short at daily resolution in a
+# catchment this small and flashy.
 
 # %%
 def scenario_metrics(sid, window):
@@ -430,14 +433,13 @@ fig_metric_bars = plotting.plot_metric_bars(
 # Every number in section 7 conflates two claims. A restored scenario differs from
 # degraded because (a) its vegetation acts during the event via interception,
 # roughness, rooting depth and infiltration, and because (b) it was spun up under that
-# vegetation, so entered the run with different soil moisture. Only (a) is
-# "restoration reduces flooding". (b) is a head start.
+# vegetation, so entered the run with different soil moisture. Only (a) is "restoration
+# reduces flooding"; (b) is a head start.
 #
 # The `dump_sensitivity` runs make the split exact rather than arguable: each
-# scenario's land cover, started from the degraded scenario's dump (the JULES restart
-# state, soil moisture and soil/surface temperature, verified not to carry vegetation
-# or soil properties). Fixing the initial state leaves land cover as the only
-# difference:
+# scenario's land cover started from the degraded run's dump (the JULES restart state,
+# soil moisture and soil/surface temperature, verified to carry neither vegetation nor
+# soil properties). Fixing the initial state leaves land cover as the only difference:
 #
 # | comparison | isolates |
 # |---|---|
@@ -454,7 +456,7 @@ fig_metric_bars = plotting.plot_metric_bars(
 # two sets are directly comparable. Keyed by the scenario whose LAND COVER they use.
 dump_sensitivity_catchments = {}
 for run in available_dump_sensitivity_runs(cfg):
-    ds = open_dump_sensitivity(cfg, run["scenario_id"])
+    ds = open_dump_sensitivity(cfg, run["scenario_id"], storyline["id"])
     clipped = clip_to_morondava(ds, boundaries[analysis_layer],
                                 method=clip_method)
     dump_sensitivity_catchments[run["scenario_id"]] = add_days_from_t0(clipped, t0)
@@ -515,19 +517,19 @@ decomposition.round(3)
 
 # %% [markdown]
 # Reading the table: for runoff metrics nearly all the total sits in `land_cover`, so
-# the reduction is real land-surface physics, not an initialisation artefact. This is
-# the robustness check on section 7.
+# the reduction is real land-surface physics, not an initialisation artefact. The
+# robustness check on section 7.
 #
-# Antecedent soil moisture behaves differently, the two contributions having opposite
-# signs. Restored vegetation transpires more during spin-up, so the restored run
-# enters the storyline drier than degraded, and that negative `initial_state` term
-# cancels most of the positive `land_cover` term. Section 7's antecedent-moisture
-# figure therefore understates what the land cover does; the common-dump comparison is
-# several times larger.
+# Antecedent soil moisture behaves differently, its two contributions having opposite
+# signs. Restored vegetation transpires more during spin-up, so the restored run enters
+# the storyline drier than degraded, and that negative `initial_state` term cancels
+# most of the positive `land_cover` term. Section 7's antecedent-moisture figure
+# therefore understates what the land cover does; the common-dump comparison is several
+# times larger.
 #
 # Both framings are legitimate, answering different questions. Main scenarios ask what
-# if this landscape had been restored for decades. Dump-sensitivity runs ask what if
-# we restored today, on the soil we have.
+# if this landscape had been restored for decades. Dump-sensitivity runs ask what if we
+# restored today, on the soil we have.
 
 # %%
 # Reuse the existing grouped-bar figure: one group per scenario, one bar per
@@ -546,10 +548,10 @@ if dump_sensitivity_catchments:
 # %% [markdown]
 # ## 8. Spatial change maps (scenario minus degraded)
 #
-# Grid-cell peak 1-day runoff, each scenario minus degraded, diverging scale centred
-# on zero. Full domain, all boundaries drawn: the response does not stop at the
-# catchment divide, and section 7's catchment scalars summarise this field rather than
-# exhaust it.
+# Grid-cell peak 1-day runoff, each scenario minus degraded, diverging scale centred on
+# zero. Full domain, all boundaries drawn: the response does not stop at the catchment
+# divide, and section 7's catchment scalars summarise this field rather than exhaust
+# it.
 
 # %%
 # The baseline's peak-runoff FIELD (per grid cell, not catchment-averaged), the
@@ -572,31 +574,28 @@ for sid in domains:
 # %% [markdown]
 # ## 8b. The landscape each scenario represents
 #
-# Orientation figure. One panel per scenario, each showing THAT scenario's own land
-# cover, UNLCCS classes from `data/landcover_arcgis.gdb`. Framed on the modelled
-# domain, with the catchment, sub-basins, district and coastline over it.
+# Orientation figure. One panel per scenario showing THAT scenario's own land cover,
+# UNLCCS classes from `data/landcover_arcgis.gdb`, framed on the modelled domain with
+# catchment, sub-basins, district and coastline over it.
 #
-# No model output on this figure, deliberately. The modelled response is in
-# `03_change_*.png`. Drawing a 0.25 degree runoff field over a ~1 km land-cover map
-# invited the eye to read a cell-by-cell correspondence that neither resolution
-# supports.
+# No model output here, deliberately; the response is in `03_change_*.png`. A 0.25
+# degree runoff field over a ~1 km land-cover map invited the eye to read a
+# cell-by-cell correspondence neither resolution supports.
 #
-# What to look for: how much of the catchment changes class between panels, and
-# where. Morondava sits on the dry western side, grassland and mosaic herbaceous
-# cover, where the eastern rainforest belt gives way. That is the landscape the
-# restoration scenarios act on, and the land-cover forcing behind every runoff
-# difference in sections 7 and 8.
+# What to look for: how much of the catchment changes class between panels, and where.
+# Morondava sits on the dry western side, grassland and mosaic herbaceous cover, where
+# the eastern rainforest belt gives way. The landscape the restoration scenarios act
+# on.
 #
-# Panels share one code to colour lookup, which is only valid because the export
-# script remaps every scenario onto one scheme. Inside the geodatabase each raster
-# numbers its classes alphabetically, so code 2 means different things in different
-# scenarios. The legend covers the union across panels, so a class restoration
-# removes still has an entry.
+# Panels share one code-to-colour lookup, valid only because the export script remaps
+# every scenario onto one scheme: inside the geodatabase each raster numbers its
+# classes alphabetically, so code 2 means different things in different scenarios. The
+# legend covers the union across panels, so a class restoration removes still has an
+# entry.
 #
-# Optional figure. Land cover comes from GeoTIFFs exported once by
-# `scripts/export_land_cover.py`, which needs an external GDAL and is not part of
-# `uv sync` (see the README). Without those files this section prints a note and
-# skips. Nothing else is affected.
+# Optional. GeoTIFFs come from `scripts/export_land_cover.py`, needing an external GDAL
+# outside `uv sync` (see the README). Without them this section prints a note and
+# skips.
 
 # %%
 # Frame on the modelled domain, derived from the delivered grid rather than written
@@ -632,17 +631,17 @@ else:
 # %% [markdown]
 # ## 9. Land cover / PFT fractions
 #
-# Each run's land cover is baked into its output as `frac`, 13 surface types. Map
-# every type's fraction per scenario, so the differences driving the storyline
-# comparison are visible. Full domain, boundaries drawn, like the other maps.
+# Each run's land cover is baked into its output as `frac`, 13 surface types. Map every
+# type's fraction per scenario, so the differences driving the storyline comparison are
+# visible. Full domain, boundaries drawn, like the other maps.
 #
-# One figure per surface type, named after it: `05_pft_fractions_<type>.png`, plus the
-# difference against degraded, `05b_pft_change_<type>.png` (section 9b).
+# One figure per surface type: `05_pft_fractions_<type>.png`, plus the difference
+# against degraded, `05b_pft_change_<type>.png` (section 9b).
 #
 # All 13 types are drawn, including absent ones. Two (needleleaf deciduous tree,
-# snow / ice) are zero across the whole domain in every scenario and come out blank.
-# A real property of this delivery, so shown rather than hidden, and a future
-# storyline where they are non-zero needs no code change.
+# snow / ice) are zero across the whole domain in every scenario and come out blank. A
+# real property of this delivery, so shown rather than hidden, and a future storyline
+# where they are non-zero needs no code change.
 
 # %%
 # The surface-type ORDER is the contract shared by the model's `frac` `type`
@@ -657,17 +656,16 @@ SURFACE_TYPES = [s["label"] for s in cfg["surface_types"]]
 # loops below select one at a time.
 frac_all_types = {}
 for scenario in scenarios:
-    raw = xr.open_dataset(scenario["path"])
+    raw = xr.open_dataset(storyline["run_paths"][scenario["id"]])
     frac_all_types[scenario["label"]] = raw["frac"].isel(time=0)
 
 # %% [markdown]
 # ### 9b. The same fractions, differenced against degraded
 #
-# Absolute maps share a 0-1 scale, so a few percent of extra tree cover is hard to
-# see. Differencing against the baseline puts the change on a symmetric scale: brown
-# loses that surface type, green gains it. Each figure carries its own scale, set by
-# the largest change in that type, so a type that barely moves is not flattened by one
-# that moves a lot.
+# Absolute maps share a 0-1 scale, so a few percent of extra tree cover is hard to see.
+# Differencing puts the change on a symmetric scale: brown loses that surface type,
+# green gains it. Each figure carries its own scale, set by the largest change in that
+# type, so a type that barely moves is not flattened by one that moves a lot.
 #
 # This is the land-cover forcing behind every runoff difference in sections 7 and 8.
 # Read them together: where the fraction changes most is where the peak runoff change
@@ -717,10 +715,10 @@ print(f"wrote PFT maps for {len(SURFACE_TYPES)} surface types to {figdir}")
 # Corrected delivery gives daily runs (12,784 records, 1980-01-01 to 2014-12-31) for
 # all three land covers. Two consequences:
 #
-# 1. The comparison is like-for-like. The historical side supports the same metrics as
-#    the storyline side, so peak against peak is a fair test.
-# 2. Each land cover has its own 35-year distribution, so we can ask whether
-#    restoration shifts the climatology, not just the response to one event.
+# 1. Like-for-like comparison: the historical side supports the same metrics as the
+#    storyline side, so peak against peak is a fair test.
+# 2. Each land cover brings its own 35-year distribution, so restoration can be asked
+#    whether it shifts the climatology, not just the response to one event.
 #
 # (Earlier versions had one monthly, degraded-only run. Monthly means cannot resolve a
 # flood peak, and `metrics.require_daily` refuses daily-only metrics on coarse data
@@ -758,12 +756,12 @@ print(f"time step confirmed as: {metrics.infer_time_step(reference)}")
 # ### 10a. The long climatology view
 #
 # Per variable: largest daily value in each calendar year (35 values), plus the DJF
-# mean per year. DJF because the Morondava flood season and the tropical-cyclone
-# window the storyline catalogue targets are both austral summer.
+# mean per year. DJF because the Morondava flood season and the tropical-cyclone window
+# the storyline catalogue targets are both austral summer.
 #
-# Both statistics come from the daily series. The plot below resamples to monthly
-# means only so 35 years reads as a trend rather than 12,784 spikes. Table numbers are
-# not resampled.
+# Both statistics come from the daily series. The plot resamples to monthly means only
+# so 35 years reads as a trend rather than 12,784 spikes. Table numbers are not
+# resampled.
 
 # %%
 # For each variable, reduce the baseline's 35-year daily series two ways (one annual
@@ -817,7 +815,7 @@ fig_rainfall_history = plotting.plot_historical_context(
 #
 # Definitions are shared deliberately. `metrics.annual_maximum` on a daily series is
 # the historical analogue of `max_1day`, `metrics.annual_maximum_rolling` of
-# `max_rolling_3day`. Same centred rolling mean, same reduction, grouped by year
+# `max_rolling_3day`: same centred rolling mean, same reduction, grouped by year
 # instead of windowed on t0. Two numbers are comparable only if the same operation
 # produced them.
 
@@ -869,9 +867,9 @@ fig_rainfall_boxplot = plotting.plot_historical_boxplot(
 # %% [markdown]
 # #### Runoff: the comparison the project is actually for
 #
-# Same construction, on runoff. Each land cover now brings its own 35-year
-# distribution, the historical run having been delivered for all three. The figure
-# carries two readings at once:
+# Same construction, on runoff. Each land cover brings its own 35-year distribution,
+# the historical run having been delivered for all three. The figure carries two
+# readings at once:
 #
 # - Within a box: does restoration shift the climatology of annual flood peaks,
 #   independently of any one storyline?
@@ -940,20 +938,20 @@ runoff_vs_historical
 # cannot drift out of date with the figures. Three questions, in the order the project
 # asks them.
 #
-# 1. Is the storyline event actually unprecedented? That justifies the storyline
-# framing. Compare against 35 years of the same statistic, for rainfall (forcing) and
-# runoff (response).
+# 1. Is the storyline event actually unprecedented? That justifies the framing.
+# Compared against 35 years of the same statistic, for rainfall (forcing) and runoff
+# (response).
 #
 # 2. Does restoration reduce the flood response? The central NBS question. Negative
 # changes in peak runoff mean the restored cover damps the event. Section 7b
-# established this is land cover acting during the run rather than a spin-up head
+# established this as land cover acting during the run rather than a spin-up head
 # start, so the reduction reads at face value.
 #
-# 3. Through what mechanism? If restoration works by improving infiltration and
-# storage, expect antecedent soil moisture up and surface runoff down. Note section
-# 7b's caveat: the antecedent-moisture number below nets land cover raising it against
-# the drier restored spin-up lowering it, so it understates the land-cover effect. Use
-# the `land_cover` column of `outputs/tables/dump_decomposition.csv` instead.
+# 3. Through what mechanism? Improved infiltration and storage would predict antecedent
+# soil moisture up, surface runoff down. But note section 7b: the antecedent-moisture
+# number below nets land cover raising it against the drier restored spin-up lowering
+# it, so it understates the land-cover effect. Use the `land_cover` column of
+# `outputs/tables/dump_decomposition.csv` instead.
 
 # %%
 def summarise_scenario(sid):

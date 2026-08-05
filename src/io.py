@@ -1,18 +1,21 @@
 """
 io.py — loading, unit conversion, and spatial subsetting for the UNSEEN NBS
-Morondava pilot.
+Morondava analysis.
 
 Everything that touches raw files on disk lives here so the rest of the code
-(and the notebook) works with clean, labelled, mm/day datasets:
+(and the notebooks) works with clean, labelled, mm/day datasets:
 
   * load_config         — read + validate config.yaml (the contract)
   * open_lsm            — open a JULES scenario output; convert units; fix the time axis
+  * open_scenario       — one land cover's run of one storyline, by config ids
   * open_driving        — open the SEAS5.1 rainfall forcing (Rainf.nc)
   * load_boundary       — read one boundary shapefile
   * load_map_boundaries — read every boundary layer named in the config
-  * clip_to_morondava   — subset a gridded dataset to the catchment's cells
+  * load_subcatchments  — the nine sub-basins with attributes, ordered
+  * open_elevation      — the fetched DEM (optional input)
+  * clip_to_morondava   — subset a gridded dataset to a polygon's cells
 
-Two important conventions:
+Three important conventions:
 
 1. Units. LSM *fluxes* arrive as ``kg m-2 s-1``; multiply by 86400 to get mm/day
    (1 kg m-2 of water == 1 mm depth). Soil-moisture *states* arrive as ``kg m-2``
@@ -24,6 +27,11 @@ Two important conventions:
    its ``time_bounds``). We shift the time axis back to the calendar (period-start)
    day so rainfall and runoff line up. A naive ``.sel(time="2011-02-16")`` on the
    raw output would silently pick the wrong day.
+
+3. A run is a (scenario, storyline) PAIR. A scenario is a land cover, a storyline
+   is an extreme event, and the delivery is one file per pair — so open_scenario
+   takes both ids and the filenames live under ``storylines[].runs`` in the
+   config, not on the scenario.
 """
 from __future__ import annotations
 
@@ -106,16 +114,28 @@ def load_config(path: str | Path = "config.yaml") -> dict:
     cfg["paths"]["outputs_tables_abs"] = root / cfg["paths"]["outputs_tables"]
     driving_dir = root / cfg["paths"]["driving_dir"]
 
-    for scenario in cfg["scenarios"]:
-        scenario["path"] = data_root / scenario["file"]
     for sensitivity in cfg.get("sensitivity", []):
         sensitivity["path"] = data_root / sensitivity["file"]
     for run in cfg["historical"]["runs"]:
         run["path"] = data_root / run["file"]
     for run in cfg.get("dump_sensitivity", []):
         run["path"] = data_root / run["file"]
+    if "elevation" in cfg:
+        cfg["elevation"]["path"] = data_root / cfg["elevation"]["file"]
+
+    # Storylines own their run files, so each one resolves its own `runs` mapping
+    # into `run_paths`: scenario id -> absolute Path. An undelivered storyline has
+    # no `runs` at all and simply gets an empty mapping; _validate_config skips it.
     for storyline in cfg["storylines"]:
-        storyline["driving_path"] = driving_dir / storyline["driving_file"]
+        storyline_dir = data_root / storyline["dir"] if "dir" in storyline else data_root
+        storyline["run_paths"] = {
+            scenario_id: storyline_dir / filename
+            for scenario_id, filename in storyline.get("runs", {}).items()
+        }
+        # The seven catalogue events ship their own Rainf.nc beside their runs;
+        # only a storyline with no `dir` falls back to paths.driving_dir.
+        driving_base = storyline_dir if "dir" in storyline else driving_dir
+        storyline["driving_path"] = driving_base / storyline["driving_file"]
 
     _validate_config(cfg)
     return cfg
@@ -130,6 +150,45 @@ def available_scenarios(cfg: dict) -> list[dict]:
     notebook adapts to whatever has been delivered without any code change.
     """
     return [s for s in cfg["scenarios"] if s.get("available", True)]
+
+
+def available_storylines(cfg: dict, include_pilot: bool = False) -> list[dict]:
+    """The storyline records whose model runs are actually in hand.
+
+    The config lists all seven catalogue events plus the superseded pilot, but
+    events F and G are undelivered. Iterate over THIS, not ``cfg["storylines"]``,
+    so a notebook adapts to whatever has arrived without a code change: the grids
+    in notebook 02 size themselves from ``len(available_storylines(cfg))``.
+
+    Parameters
+    ----------
+    include_pilot : bool
+        The pilot is a SUPERSEDED realisation, not one of the seven catalogue
+        events, so it is excluded by default and notebook 02 never sees it.
+        Notebook 01 passes ``True`` and then selects it by ``is_pilot``.
+
+    Returns
+    -------
+    list of dict
+        In config order, which is the pilot (if included) then A to G.
+    """
+    storylines = [s for s in cfg["storylines"] if s.get("available", True)]
+    if not include_pilot:
+        storylines = [s for s in storylines if not s.get("is_pilot", False)]
+    return storylines
+
+
+def pilot_storyline(cfg: dict) -> dict:
+    """The storyline record flagged ``is_pilot: true``.
+
+    Notebook 01 analyses the pilot event specifically. Looking it up by flag
+    rather than by ``cfg["storylines"][0]`` means the catalogue events can be
+    listed in any order without silently repointing that notebook at one of them.
+    """
+    for storyline in cfg["storylines"]:
+        if storyline.get("is_pilot", False):
+            return storyline
+    raise KeyError("no storyline in config.yaml is marked `is_pilot: true`")
 
 
 def available_historical_runs(cfg: dict, resolution: str | None = None) -> list[dict]:
@@ -197,11 +256,25 @@ def _validate_config(cfg: dict) -> None:
             )
 
     # The clip rule decides how many grid cells every metric is computed over, so a
-    # typo here would silently change every number rather than fail.
+    # typo here would silently change every number rather than fail. The
+    # sub-basin rule is optional (only notebook 02 uses it) but is held to the
+    # same contract when present.
     if boundaries.get("clip_method") not in {"center", "intersect"}:
         problems.append(
             f"boundaries.clip_method must be 'center' or 'intersect'; got "
             f"{boundaries.get('clip_method')!r}"
+        )
+    if "subcatchment_clip_method" in boundaries and \
+            boundaries["subcatchment_clip_method"] not in {"center", "intersect"}:
+        problems.append(
+            f"boundaries.subcatchment_clip_method must be 'center' or 'intersect'; "
+            f"got {boundaries['subcatchment_clip_method']!r}"
+        )
+    if "subcatchment_order" in boundaries and \
+            boundaries["subcatchment_order"] not in {"elevation", "id"}:
+        problems.append(
+            f"boundaries.subcatchment_order must be 'elevation' or 'id'; got "
+            f"{boundaries['subcatchment_order']!r}"
         )
 
     # Only files we claim to HAVE must exist. Scenarios and historical runs marked
@@ -211,9 +284,24 @@ def _validate_config(cfg: dict) -> None:
         (f"boundary layer '{name}'", layer["path"])
         for name, layer in boundaries["layers"].items()
     ]
-    files_to_check += [
-        (f"scenario '{s['id']}'", s["path"]) for s in available_scenarios(cfg)
-    ]
+    # Model runs hang off the storyline, so this is a nested check: for every
+    # storyline we claim to have, every land cover we claim to have must be named
+    # AND present. A storyline marked available: false is a placeholder for an
+    # undelivered event (F and G) and is skipped whole.
+    available_scenario_ids = [s["id"] for s in available_scenarios(cfg)]
+    for storyline in available_storylines(cfg, include_pilot=True):
+        for scenario_id in available_scenario_ids:
+            if scenario_id not in storyline["run_paths"]:
+                problems.append(
+                    f"storyline '{storyline['id']}' names no file for scenario "
+                    f"'{scenario_id}'; add it under that storyline's `runs`, or mark "
+                    f"the storyline available: false"
+                )
+            else:
+                files_to_check.append(
+                    (f"storyline '{storyline['id']}' scenario '{scenario_id}'",
+                     storyline["run_paths"][scenario_id]),
+                )
     # The driving file is an optional cross-check on t0, not an input to any result,
     # so it follows the same `available` convention as everything else: listed
     # always, checked only when we claim to have it.
@@ -254,6 +342,7 @@ def _validate_config(cfg: dict) -> None:
     # subtracts one from the other, so a typo here would silently compare the wrong
     # pair rather than fail.
     scenario_ids = {s["id"] for s in cfg["scenarios"]}
+    storyline_ids = {s["id"] for s in cfg["storylines"]}
     for run in cfg.get("dump_sensitivity", []):
         for field in ("scenario_id", "dump_from"):
             if run.get(field) not in scenario_ids:
@@ -261,6 +350,14 @@ def _validate_config(cfg: dict) -> None:
                     f"dump_sensitivity run {field}={run.get(field)!r} is not a known "
                     f"scenario id; known ids: {sorted(scenario_ids)}"
                 )
+        # Which event the twin belongs to matters as much as which cover: comparing
+        # a pilot twin against a catalogue-event baseline would subtract two
+        # different storms and report the difference as a land-cover effect.
+        if "storyline_id" in run and run["storyline_id"] not in storyline_ids:
+            problems.append(
+                f"dump_sensitivity run storyline_id={run['storyline_id']!r} is not a "
+                f"known storyline id; known ids: {sorted(storyline_ids)}"
+            )
         if run.get("scenario_id") == run.get("dump_from"):
             problems.append(
                 f"dump_sensitivity run for {run.get('scenario_id')!r} borrows its own "
@@ -446,10 +543,38 @@ def open_driving(path, seconds_per_day: int = 86400, var: str = "Rainf") -> xr.D
     return rain
 
 
-def open_scenario(cfg: dict, scenario_id: str, **kwargs) -> xr.Dataset:
-    """Convenience wrapper: open a storyline scenario by its config id.
+def open_scenario(cfg: dict, scenario_id: str, storyline_id: str,
+                  **kwargs) -> xr.Dataset:
+    """Open one land cover's run of one storyline, by their config ids.
+
+    BOTH ids are required. A scenario is a land cover, a storyline is an event,
+    and the delivery is one file per pair, so neither alone identifies a run.
+    (Before 2026-08-05 the filename hung off the scenario, which only worked while
+    there was a single storyline.)
 
     See :func:`open_lsm` for the unit and time conventions applied.
+
+    Parameters
+    ----------
+    scenario_id : str
+        A land cover, e.g. ``"degraded"``. Must appear in ``cfg["scenarios"]``.
+    storyline_id : str
+        An event, e.g. ``"event_A"``. Must appear in ``cfg["storylines"]``.
+
+    Returns
+    -------
+    xarray.Dataset
+        Hydrology-named variables in mm/day (fluxes) and mm (states), on the full
+        delivered domain. ``attrs`` records ``scenario_id`` and ``storyline_id``
+        so a dataset passed around on its own can still say what it is.
+
+    Raises
+    ------
+    KeyError
+        If either id is unknown.
+    FileNotFoundError
+        If either is marked ``available: false``, or the storyline names no file
+        for that land cover.
     """
     scenario = next((s for s in cfg["scenarios"] if s["id"] == scenario_id), None)
     if scenario is None:
@@ -459,11 +584,30 @@ def open_scenario(cfg: dict, scenario_id: str, **kwargs) -> xr.Dataset:
             f"scenario {scenario_id!r} is marked available: false in config.yaml "
             f"— its output file has not been delivered yet"
         )
-    return open_lsm(scenario["path"], cfg["variables"],
-                    constants=cfg["constants"], **kwargs)
+
+    storyline = next((s for s in cfg["storylines"] if s["id"] == storyline_id), None)
+    if storyline is None:
+        raise KeyError(f"no storyline with id {storyline_id!r}")
+    if not storyline.get("available", True):
+        raise FileNotFoundError(
+            f"storyline {storyline_id!r} is marked available: false in config.yaml "
+            f"— its runs have not been delivered yet"
+        )
+    if scenario_id not in storyline["run_paths"]:
+        raise FileNotFoundError(
+            f"storyline {storyline_id!r} names no file for scenario {scenario_id!r}; "
+            f"it has: {sorted(storyline['run_paths'])}"
+        )
+
+    dataset = open_lsm(storyline["run_paths"][scenario_id], cfg["variables"],
+                       constants=cfg["constants"], **kwargs)
+    dataset.attrs["scenario_id"] = scenario_id
+    dataset.attrs["storyline_id"] = storyline_id
+    return dataset
 
 
-def open_dump_sensitivity(cfg: dict, scenario_id: str, **kwargs) -> xr.Dataset:
+def open_dump_sensitivity(cfg: dict, scenario_id: str,
+                          storyline_id: str | None = None, **kwargs) -> xr.Dataset:
     """Open the dump-sensitivity twin of a scenario, by the scenario's config id.
 
     The returned run uses ``scenario_id``'s LAND COVER but starts from the dump
@@ -475,6 +619,15 @@ def open_dump_sensitivity(cfg: dict, scenario_id: str, **kwargs) -> xr.Dataset:
     Units, time stamps and masking are identical to :func:`open_scenario`, so the
     two are directly comparable without any further handling.
 
+    Parameters
+    ----------
+    storyline_id : str, optional
+        Which event's twin to open. These runs were delivered for the pilot only,
+        so leaving it None matches on land cover alone, which is unambiguous
+        today. Pass it whenever you have it: matching a twin to the wrong event
+        would subtract two different storms and report the difference as a
+        land-cover effect.
+
     Raises
     ------
     FileNotFoundError
@@ -482,19 +635,26 @@ def open_dump_sensitivity(cfg: dict, scenario_id: str, **kwargs) -> xr.Dataset:
         available.
     """
     for run in cfg.get("dump_sensitivity", []):
-        if run["scenario_id"] == scenario_id:
-            if not run.get("available", True):
-                break
-            dataset = open_lsm(run["path"], cfg["variables"],
-                               constants=cfg["constants"], **kwargs)
-            dataset.attrs["land_cover_from"] = scenario_id
-            dataset.attrs["dump_from"] = run["dump_from"]
-            return dataset
+        if run["scenario_id"] != scenario_id:
+            continue
+        if storyline_id is not None and run.get("storyline_id") != storyline_id:
+            continue
+        if not run.get("available", True):
+            break
+        dataset = open_lsm(run["path"], cfg["variables"],
+                           constants=cfg["constants"], **kwargs)
+        dataset.attrs["land_cover_from"] = scenario_id
+        dataset.attrs["dump_from"] = run["dump_from"]
+        if "storyline_id" in run:
+            dataset.attrs["storyline_id"] = run["storyline_id"]
+        return dataset
 
-    delivered = [r["scenario_id"] for r in available_dump_sensitivity_runs(cfg)]
+    delivered = [(r["scenario_id"], r.get("storyline_id"))
+                 for r in available_dump_sensitivity_runs(cfg)]
     raise FileNotFoundError(
-        f"no dump-sensitivity run delivered for scenario {scenario_id!r}. "
-        f"Available: {delivered or 'none'}"
+        f"no dump-sensitivity run delivered for scenario {scenario_id!r}"
+        + (f" and storyline {storyline_id!r}" if storyline_id else "")
+        + f". Available (scenario, storyline): {delivered or 'none'}"
     )
 
 
@@ -626,6 +786,65 @@ def load_land_cover_classes(path) -> pd.DataFrame:
     return classes
 
 
+# ---------------------------------------------------------------------------
+# Elevation
+# ---------------------------------------------------------------------------
+def elevation_available(cfg: dict) -> bool:
+    """Has the elevation raster been fetched yet?
+
+    Written by ``scripts/fetch_elevation.py``, which needs network once, into
+    `data/derived/` which is git-ignored — so a fresh clone will not have it.
+    Anything that draws the thematic map or reports mean elevation per sub-basin
+    should check this first and skip rather than fail. Elevation is an
+    explanatory axis, not an input to any hydrological metric, so its absence
+    must not stop the analysis. Same contract as :func:`land_cover_available`.
+    """
+    elevation = cfg.get("elevation")
+    return bool(elevation and Path(elevation["path"]).is_file())
+
+
+def open_elevation(path) -> xr.DataArray:
+    """Open the elevation GeoTIFF as a labelled 2-D array, in metres.
+
+    Reads ``data/derived/elevation.tif``, written once by
+    ``scripts/fetch_elevation.py`` from Copernicus DEM GLO-90. Ocean and any
+    unmapped pixel come back as NaN, so a mean over a coastal sub-basin is
+    land-only without further masking.
+
+    The dim naming (1-D ``latitude``/``longitude``) matches
+    :func:`open_land_cover_map` and deliberately DIFFERS from the JULES grid's
+    2-D ``(y, x)`` coordinates — this is a plain raster on its own regular grid,
+    not model output, and the two are never combined cell-for-cell.
+
+    Returns
+    -------
+    xarray.DataArray
+        Dims ``(latitude, longitude)`` with 1-D coordinates of pixel centres, in
+        the CRS of the file (EPSG:4326). Units metres. NaN where no data.
+    """
+    with rasterio.open(path) as src:
+        elevation_m = src.read(1).astype("float32")
+        transform = src.transform
+        height, width = src.height, src.width
+        nodata = src.nodata
+    if nodata is not None:
+        elevation_m = np.where(elevation_m == nodata, np.nan, elevation_m)
+
+    # Pixel CENTRES, so pcolormesh(shading="nearest") puts each cell where it belongs.
+    longitude = transform.c + transform.a * (np.arange(width) + 0.5)
+    latitude = transform.f + transform.e * (np.arange(height) + 0.5)
+
+    elevation = xr.DataArray(
+        elevation_m, dims=("latitude", "longitude"),
+        coords={"latitude": latitude, "longitude": longitude},
+        name="elevation",
+    )
+    elevation.attrs["units"] = "m"
+    elevation.attrs["long_name"] = "elevation above sea level"
+    elevation.attrs["source_file"] = str(path)
+    return elevation
+
+
 # Interior rings smaller than this (square degrees) are treated as digitisation
 # slivers when dissolving and are filled in. Adjacent HydroBASINS sub-basins do not
 # share vertex-for-vertex edges, so unioning them leaves dozens of hairline gaps —
@@ -745,6 +964,103 @@ def load_map_boundaries(cfg: dict) -> dict[str, gpd.GeoDataFrame]:
                             dissolve=layer.get("dissolve", False))
         for name, layer in cfg["boundaries"]["layers"].items()
     }
+
+
+def load_subcatchments(cfg: dict, elevation=None) -> gpd.GeoDataFrame:
+    """The nine sub-basins as separate rows, with their attributes and an order.
+
+    ``load_map_boundaries`` gives the sub-basins too, but the analysis layer is
+    the DISSOLVED union and dissolving drops every attribute column. This is the
+    only route to the per-basin HydroBASINS fields, and it is what notebook 02
+    iterates over to produce a value per sub-basin.
+
+    Two columns are added:
+
+    * ``subcatchment`` — a short label for panel titles and table rows, built
+      from ``boundaries.subcatchment_id_field`` (``PFAF_ID``), e.g. ``"SB1"``.
+      The full id stays in its original column, so nothing is lost.
+    * ``mean_elevation_m`` — area-mean elevation from the DEM, when one is
+      passed. NaN otherwise, and the elevation ordering then falls back to id.
+
+    Parameters
+    ----------
+    elevation : xarray.DataArray, optional
+        From :func:`open_elevation`. Guard the call with
+        :func:`elevation_available` — this is the one optional input.
+
+    Returns
+    -------
+    geopandas.GeoDataFrame
+        One row per sub-basin, sorted per ``boundaries.subcatchment_order``
+        (``elevation`` sorts lowland to highland, so a 9-panel grid reads as a
+        topographic gradient; ``id`` sorts by the id field). Index is reset, so
+        row order IS panel order.
+    """
+    boundaries = cfg["boundaries"]
+    layer = boundaries["layers"]["subcatchments"]
+    subcatchments = load_boundary(layer["path"])
+
+    id_field = boundaries.get("subcatchment_id_field", "PFAF_ID")
+    if id_field not in subcatchments.columns:
+        raise ValueError(
+            f"boundaries.subcatchment_id_field is {id_field!r}, which is not a "
+            f"column of {Path(layer['path']).name}; it has: "
+            f"{sorted(c for c in subcatchments.columns if c != 'geometry')}"
+        )
+    # "SB1".."SB9" from the last digits of the PFAF id, which run 1815001..1815009.
+    # Short enough for a panel title; the full id stays in its own column.
+    ids = subcatchments[id_field].astype(str)
+    suffix_start = len(ids.iloc[0]) - 1 if ids.str.len().nunique() == 1 else 0
+    subcatchments["subcatchment"] = "SB" + ids.str[suffix_start:].str.lstrip("0")
+
+    subcatchments["mean_elevation_m"] = (
+        _mean_elevation_per_polygon(elevation, subcatchments)
+        if elevation is not None else np.nan
+    )
+
+    order = boundaries.get("subcatchment_order", "id")
+    sort_column = ("mean_elevation_m"
+                   if order == "elevation"
+                   and subcatchments["mean_elevation_m"].notna().all()
+                   else id_field)
+    return subcatchments.sort_values(sort_column).reset_index(drop=True)
+
+
+def _mean_elevation_per_polygon(elevation, polygons) -> np.ndarray:
+    """Area-mean elevation (m) inside each polygon, one value per row.
+
+    A plain unweighted mean over the DEM pixels whose CENTRE falls inside the
+    polygon. No cos(latitude) weighting: the DEM is 3 arc-second, so a polygon
+    spans thousands of rows and the cell-area variation across one sub-basin is
+    far below the DEM's own vertical error. NaN pixels (ocean) are skipped, so a
+    coastal basin's mean is land-only.
+
+    Rasterising each polygon is much faster than testing pixel centres directly:
+    the DEM here is ~3600 x 3600, and 13 million point-in-polygon tests per basin
+    would dominate the notebook's runtime.
+    """
+    from rasterio.features import geometry_mask
+    from rasterio.transform import from_origin
+
+    longitude = elevation["longitude"].values
+    latitude = elevation["latitude"].values
+    # Reconstruct the affine transform from the pixel-centre coordinates. Exact for
+    # a regular grid: step back half a pixel from the first centre to reach the
+    # raster's outer corner, which is what from_origin expects.
+    pixel_width = float(longitude[1] - longitude[0])
+    pixel_height = float(latitude[0] - latitude[1])
+    transform = from_origin(longitude[0] - pixel_width / 2,
+                            latitude[0] + pixel_height / 2,
+                            pixel_width, pixel_height)
+
+    values = elevation.values
+    means = []
+    for geometry in polygons.geometry:
+        # geometry_mask returns True OUTSIDE the shape by default, hence invert.
+        inside = geometry_mask([geometry], out_shape=values.shape,
+                               transform=transform, invert=True)
+        means.append(float(np.nanmean(np.where(inside, values, np.nan))))
+    return np.array(means)
 
 
 def analysis_boundary_name(cfg: dict) -> str:

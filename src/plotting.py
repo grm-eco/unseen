@@ -22,6 +22,7 @@ Everything else here still works entirely offline.
 """
 from __future__ import annotations
 
+import textwrap
 from pathlib import Path
 
 import cartopy.crs as ccrs
@@ -822,4 +823,416 @@ def plot_pft_fraction_change_maps(changes_by_scenario, boundaries, save_path=Non
         _panel_label(ax, label)
     _layout_map_grid(fig, mesh, "fraction change vs baseline", nrow=nrow)
     fig.suptitle(title)
+    return _save(fig, save_path)
+
+
+# ---------------------------------------------------------------------------
+# 10. Seven-event figures
+#
+# Notebook 02 compares SEVEN storylines across NINE sub-basins, so its figures
+# are grids where the pilot's were single panels. None of the functions above
+# accepts an `ax`, by design — each owns its whole figure — so the grids are
+# built here from the same private helpers rather than by calling them.
+#
+# One colour per scenario throughout, from `_CATEGORY_COLORS`, so a reader learns
+# the mapping once and it holds across every figure in the notebook.
+# ---------------------------------------------------------------------------
+def _series_colours(labels, colors=None):
+    """Map an ordered list of series labels to colours, cycling if it runs out."""
+    palette = colors or _CATEGORY_COLORS
+    return {label: palette[i % len(palette)] for i, label in enumerate(labels)}
+
+
+def plot_thematic_map(elevation, boundaries, subcatchments=None, save_path=None,
+                      title="Morondava catchment: elevation and boundaries",
+                      cmap="terrain", map_layers=None, extent=None,
+                      ocean_colour="#AFC8DC"):
+    """Thematic map of the region: elevation under every boundary layer.
+
+    The orientation figure for notebook 02, and the visual counterpart to the
+    elevation analysis: sub-basin mean elevation spans about 13 m on the coast to
+    277 m inland, and this is where a reader sees what that gradient looks like.
+
+    TWO THINGS THIS GETS RIGHT, both of which look fine until you check them.
+    ``terrain`` reserves its bottom quarter for BELOW sea level, so used whole it
+    paints the coastal plain — which is a third of this catchment and entirely
+    land — in the same blues as the sea. We therefore use only its land portion.
+    And the ocean is NaN in the raster, which would otherwise render as the white
+    figure background and read as "no data" rather than "sea", so it is given an
+    explicit colour.
+
+    Parameters
+    ----------
+    elevation : xarray.DataArray
+        From ``io.open_elevation``: dims ``(latitude, longitude)``, metres, NaN
+        over the sea. Drawn with ``imshow`` rather than ``pcolormesh`` because at
+        3 arc-second this is ~13 million cells and pcolormesh would draw every
+        quadrilateral individually.
+    subcatchments : geopandas.GeoDataFrame, optional
+        From ``io.load_subcatchments``. When given, each sub-basin is labelled at
+        its centroid with its short name, so the 9-panel grids elsewhere in the
+        notebook can be located on the map.
+    extent : list, optional
+        ``[lon_min, lon_max, lat_min, lat_max]``. Defaults to the elevation
+        raster's own bounds.
+    ocean_colour : str
+        Fill for NaN. Defaults to the same pale blue the land-cover figure uses
+        (``land_cover.ocean_colour`` in config.yaml), so the two maps agree.
+    """
+    fig = plt.figure(figsize=(8, 7))
+    ax = _map_axes(fig, 111)
+
+    # Drop the water end of the colormap: for `terrain` that is the lower 25%.
+    # Colormaps with no water range are left alone.
+    land_cmap = plt.get_cmap(cmap)
+    if cmap == "terrain":
+        land_cmap = ListedColormap(land_cmap(np.linspace(0.25, 1.0, 256)),
+                                   name="terrain_land")
+    else:
+        land_cmap = land_cmap.copy()
+    land_cmap.set_bad(ocean_colour)
+
+    longitude = elevation["longitude"].values
+    latitude = elevation["latitude"].values
+    mesh = ax.imshow(
+        elevation.values, transform=ccrs.PlateCarree(), origin="upper",
+        extent=[longitude.min(), longitude.max(), latitude.min(), latitude.max()],
+        cmap=land_cmap, vmin=0, interpolation="nearest",
+    )
+
+    _add_boundary_legend(ax, _add_boundaries(ax, boundaries, map_layers))
+    if extent is None:
+        extent = [float(longitude.min()), float(longitude.max()),
+                  float(latitude.min()), float(latitude.max())]
+    ax.set_extent(extent, crs=ccrs.PlateCarree())
+
+    # Sub-basin names at their centroids. representative_point(), not centroid():
+    # a centroid can fall outside a concave basin, putting the label on a
+    # neighbour. This is geopandas' guaranteed-inside alternative.
+    if subcatchments is not None:
+        for _, row in subcatchments.iterrows():
+            point = row.geometry.representative_point()
+            ax.text(point.x, point.y, row["subcatchment"],
+                    transform=ccrs.PlateCarree(), ha="center", va="center",
+                    fontsize=8, fontweight="bold", color="#1F4E79",
+                    bbox=dict(boxstyle="round,pad=0.2", facecolor="white",
+                              edgecolor="none", alpha=0.7))
+
+    _layout_map_grid(fig, mesh, "elevation [m]")
+    # fig.suptitle, not ax.set_title: an axes-level title never renders on GeoAxes.
+    fig.suptitle(title)
+    return _save(fig, save_path)
+
+
+def plot_subcatchment_bar_grid(values, save_path=None,
+                               title="Max 1-day runoff by storyline and sub-basin",
+                               ylabel="mm/day", colors=None, baseline_label=None):
+    """Grid of grouped bars: one row per storyline, one column per sub-basin.
+
+    The headline figure of notebook 02's section 7. Each panel holds one bar per
+    scenario, drawn touching so the comparison a reader makes is within the
+    panel: how much lower is the restored bar than the degraded one, in THIS
+    sub-basin under THIS event.
+
+    Rows share a y-axis, columns do not. Events differ in magnitude by a factor
+    of four, so one scale across the whole grid would flatten the smaller events
+    to invisibility; within a row the scale is common, so bar heights are
+    comparable across sub-basins for that event, which is the comparison the
+    sub-basin breakdown exists to support.
+
+    Parameters
+    ----------
+    values : dict
+        ``{storyline_label: {subcatchment_label: {scenario_label: value}}}``.
+        Row order is the outer dict's order, column order the first inner dict's,
+        so the caller controls both (the notebook orders sub-basins by elevation).
+    baseline_label : str, optional
+        That scenario's bars get a black outline, so the reference is obvious.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+    """
+    storyline_labels = list(values)
+    subcatchment_labels = list(next(iter(values.values())))
+    scenario_labels = list(next(iter(next(iter(values.values())).values())))
+    colour_of = _series_colours(scenario_labels, colors)
+
+    n_row, n_col = len(storyline_labels), len(subcatchment_labels)
+
+    # Column headings WRAP to the panel width. They are usually short sub-basin
+    # codes ("SB7"), but section 7b reuses this figure with the storylines as
+    # columns, and "A: most intense (2679 yr)" is several times wider than a 1.35
+    # inch panel: unwrapped, neighbouring headings overprint each other. Roughly
+    # 0.075 inch per character at this font size.
+    panel_width = 1.35
+    heading_chars = max(8, int(panel_width / 0.075))
+    headings = [textwrap.fill(str(label), heading_chars)
+                for label in subcatchment_labels]
+    heading_lines = max(heading.count("\n") + 1 for heading in headings)
+
+    fig_width = panel_width * n_col + 1.6
+    # Room for the suptitle plus however many lines the headings wrapped onto.
+    top_inches = 0.42 + 0.15 * heading_lines
+    fig_height = 1.5 * n_row + 0.75 + top_inches
+    fig, axes = plt.subplots(n_row, n_col, figsize=(fig_width, fig_height),
+                             sharey="row", squeeze=False)
+
+    for row, storyline_label in enumerate(storyline_labels):
+        for col, subcatchment_label in enumerate(subcatchment_labels):
+            ax = axes[row][col]
+            per_scenario = values[storyline_label][subcatchment_label]
+            # width=1.0 with integer positions: bars touch, which reads as one
+            # group per panel rather than three separate measurements.
+            bars = ax.bar(range(len(scenario_labels)),
+                          [per_scenario[s] for s in scenario_labels],
+                          width=1.0,
+                          color=[colour_of[s] for s in scenario_labels])
+            if baseline_label in scenario_labels:
+                bar = bars[scenario_labels.index(baseline_label)]
+                bar.set_edgecolor("black")
+                bar.set_linewidth(1.4)
+            ax.set_xticks([])
+            ax.margins(x=0.05)
+            ax.grid(True, axis="y", alpha=0.3)
+            ax.tick_params(labelsize=7)
+            if row == 0:
+                ax.set_title(headings[col], fontsize=8)
+            if col == 0:
+                ax.set_ylabel(f"{storyline_label}\n[{ylabel}]", fontsize=7)
+
+    fig.legend(handles=[mpatches.Patch(facecolor=colour_of[s], label=s)
+                        for s in scenario_labels],
+               loc="lower center", ncol=len(scenario_labels), fontsize=8,
+               frameon=False)
+    # Margins are set in INCHES and converted, not as fixed fractions. The figure
+    # grows with the number of storylines, so a fixed 0.92 top reserves more and
+    # more space as rows are added, while the suptitle and the column headings it
+    # has to clear stay the same size — at five rows it is generous, at two the
+    # suptitle lands on top of the headings. tight_layout is not an option here:
+    # the figure-level legend is not an axes artist, so it reserves no room for it
+    # and the bottom row draws straight through the legend.
+    fig.suptitle(title, y=1 - 0.26 / fig_height)
+    fig.subplots_adjust(left=1.15 / fig_width, right=1 - 0.15 / fig_width,
+                        top=1 - top_inches / fig_height, bottom=0.55 / fig_height,
+                        wspace=0.25, hspace=0.30)
+    return _save(fig, save_path)
+
+
+def plot_storyline_map_grid(fields_by_storyline, boundaries, save_path=None,
+                            title=None, cmap="RdBu_r", units="", map_layers=None,
+                            extent=None, symmetric=True, ncol=3):
+    """Small-multiple maps sharing one colour scale, one panel per storyline.
+
+    The seven-event form of ``plot_spatial_change_map``. One scale across all
+    panels is the point: it is what lets a reader see that one event's response
+    is several times another's, which per-panel scaling would hide.
+
+    Parameters
+    ----------
+    fields_by_storyline : dict
+        ``{storyline_label: 2-D DataArray}`` with 2-D lat/lon coords. Usually the
+        full delivered domain rather than the clip: the response does not stop at
+        the catchment divide, and seeing that is the point.
+    symmetric : bool
+        Centre the scale on zero, for a difference field. Set False for a field
+        that is not a difference.
+    extent : list, optional
+        Shared ``[lon_min, lon_max, lat_min, lat_max]`` for every panel, e.g. from
+        ``io.model_domain_extent``. Defaults to each panel's own field bounds,
+        which is fine when they share a grid.
+    """
+    labels = list(fields_by_storyline)
+    n_col = min(ncol, len(labels))
+    n_row = int(np.ceil(len(labels) / n_col))
+
+    if symmetric:
+        vmax = max(float(np.nanmax(np.abs(field)))
+                   for field in fields_by_storyline.values()) or 1.0
+        vmin = -vmax
+    else:
+        vmin = min(float(np.nanmin(field)) for field in fields_by_storyline.values())
+        vmax = max(float(np.nanmax(field)) for field in fields_by_storyline.values())
+
+    fig = plt.figure(figsize=(4 * n_col, 3.4 * n_row))
+    for index, label in enumerate(labels):
+        field = fields_by_storyline[label]
+        ax = _map_axes(fig, n_row, n_col, index + 1, tick_step=1,
+                       left_labels=index % n_col == 0,
+                       bottom_labels=index >= len(labels) - n_col)
+        mesh = ax.pcolormesh(
+            field["longitude"], field["latitude"], field,
+            transform=ccrs.PlateCarree(), shading="nearest", cmap=cmap,
+            vmin=vmin, vmax=vmax,
+        )
+        _add_boundaries(ax, boundaries, map_layers)
+        if extent is not None:
+            ax.set_extent(extent, crs=ccrs.PlateCarree())
+        else:
+            _set_extent_from(ax, field)
+        _panel_label(ax, label)
+
+    _layout_map_grid(fig, mesh, f"change [{units}]" if symmetric else units,
+                     nrow=n_row)
+    fig.suptitle(title)
+    return _save(fig, save_path)
+
+
+def plot_subcatchment_historical_grid(distributions, storyline_values,
+                                      save_path=None, title=None, ylabel="value",
+                                      ncol=3, colors=None, caveat=None):
+    """Grid of historical distributions with storyline points, one panel per basin.
+
+    Section 10's figure. Each panel is one sub-basin: boxes give that basin's
+    1980-2014 distribution of the annual metric under each land cover, and each
+    storyline's value for that basin is a point on its own box.
+
+    Panels do NOT share a y-axis. Sub-basin runoff spans a wide range, and the
+    question each panel answers is "how far outside ITS OWN record does this
+    event sit", which is a within-panel comparison.
+
+    Parameters
+    ----------
+    distributions : dict
+        ``{panel_label: {box_label: 1-D array of yearly values}}``. Panel order is
+        the outer dict's order; the notebook orders sub-basins by elevation.
+    storyline_values : dict
+        ``{panel_label: {storyline_label: {box_label: value}}}``. Each point is
+        drawn above its own box, so a comparison is never across land covers by
+        accident. A box_label absent from a panel's boxes is skipped.
+    caveat : str, optional
+        Stamped on the figure in crimson, for a limitation a reader must not miss.
+    """
+    panel_labels = list(distributions)
+    n_col = min(ncol, len(panel_labels))
+    n_row = int(np.ceil(len(panel_labels) / n_col))
+    storyline_labels = sorted({name
+                               for panel in storyline_values.values()
+                               for name in panel})
+    colour_of = _series_colours(storyline_labels, colors)
+    # One marker per storyline as well as one colour: the points sit on top of
+    # each other on a narrow box, and shape survives that better than hue alone.
+    markers = ["o", "s", "^", "D", "v", "P", "X"]
+    marker_of = {label: markers[i % len(markers)]
+                 for i, label in enumerate(storyline_labels)}
+
+    # The legend wraps to fit the figure's width rather than always sitting on one
+    # row: with five storylines and long labels, a single row overruns both edges of
+    # a two-panel figure. About 2.6 inches per entry is what the labels need.
+    legend_ncol = max(1, min(len(storyline_labels), int((4.2 * n_col) // 2.6)))
+    legend_rows = int(np.ceil(len(storyline_labels) / legend_ncol))
+
+    # Margins in INCHES, converted below. A fixed fraction reserves space in
+    # proportion to the figure, but the suptitle, the rotated box labels and the
+    # legend are all a fixed physical size, so a fraction that looks right on the
+    # nine-panel grid leaves the two-panel one with its title on top of its panels.
+    top_inches = 0.70                        # suptitle plus panel titles
+    bottom_inches = 0.45 + 0.30 * legend_rows  # rotated box labels plus the legend
+    fig_width, fig_height = 4.2 * n_col, 3.2 * n_row + top_inches + bottom_inches
+
+    fig, axes = plt.subplots(n_row, n_col, figsize=(fig_width, fig_height),
+                             squeeze=False)
+    flat_axes = [ax for row in axes for ax in row]
+
+    for ax, panel_label in zip(flat_axes, panel_labels):
+        boxes = distributions[panel_label]
+        box_labels = list(boxes)
+        # Drop non-finite years rather than letting matplotlib raise on them.
+        data = [np.asarray(boxes[name], dtype="float64") for name in box_labels]
+        data = [values[np.isfinite(values)] for values in data]
+        ax.boxplot(data, tick_labels=box_labels, widths=0.5)
+
+        for storyline_label, per_box in storyline_values.get(panel_label, {}).items():
+            for box_label, value in per_box.items():
+                if box_label not in box_labels or not np.isfinite(value):
+                    continue
+                ax.scatter(box_labels.index(box_label) + 1, value,
+                           s=45, zorder=3, color=colour_of[storyline_label],
+                           marker=marker_of[storyline_label],
+                           edgecolor="black", linewidth=0.4)
+
+        ax.set_title(panel_label, fontsize=10)
+        ax.set_ylabel(ylabel, fontsize=8)
+        ax.tick_params(axis="x", labelsize=7, rotation=20)
+        ax.tick_params(axis="y", labelsize=8)
+        ax.grid(True, axis="y", alpha=0.3)
+
+    # Trailing empty panels when the count does not fill the grid.
+    for ax in flat_axes[len(panel_labels):]:
+        ax.set_visible(False)
+
+    fig.legend(handles=[Line2D([], [], linestyle="none",
+                               marker=marker_of[label], color=colour_of[label],
+                               markeredgecolor="black", markeredgewidth=0.4,
+                               label=label)
+                        for label in storyline_labels],
+               loc="lower center", ncol=legend_ncol, fontsize=8, frameon=False)
+    if caveat:
+        fig.text(0.5, 1 - 0.62 / fig_height, caveat, ha="center", fontsize=8,
+                 color="crimson",
+                 bbox=dict(boxstyle="round,pad=0.3", facecolor="mistyrose",
+                           edgecolor="crimson", alpha=0.9))
+    fig.suptitle(title, y=1 - 0.26 / fig_height)
+    fig.subplots_adjust(left=0.75 / fig_width, right=1 - 0.15 / fig_width,
+                        top=1 - top_inches / fig_height,
+                        bottom=bottom_inches / fig_height,
+                        wspace=0.30, hspace=0.55)
+    return _save(fig, save_path)
+
+
+def plot_change_scatter(series, save_path=None,
+                        title="Change against an explanatory variable",
+                        xlabel="explanatory variable", ylabel="change (%)",
+                        colors=None, annotate=None, reference_line=0.0):
+    """Scatter of a change against something that might explain it, one series per group.
+
+    Deliberately general in its x-axis, because notebook 02 asks the same shape of
+    question twice and the answer should be read the same way both times:
+
+    * section 7c, change against SUB-BASIN MEAN ELEVATION, one series per storyline
+      and one point per sub-basin. Does the land-cover effect have a topographic
+      signature?
+    * section 12b, change against BASELINE PEAK RUNOFF, one series per land cover
+      and one point per storyline. Does the benefit hold as events grow?
+
+    In both, a consistent ordering across series is evidence and a scatter that
+    reorders from series to series is not.
+
+    Parameters
+    ----------
+    series : dict
+        ``{series_label: (x_values, y_values)}``, both 1-D and the same length,
+        with the points in a consistent order across series.
+    annotate : sequence of str, optional
+        Point labels, in that same order. When given, the points of the FIRST
+        series are labelled; repeating the labels on every series would be
+        unreadable, and the x positions are shared anyway.
+    reference_line : float or None
+        Horizontal line, e.g. 0 to mark "no change". None to omit.
+    """
+    labels = list(series)
+    colour_of = _series_colours(labels, colors)
+
+    fig, ax = plt.subplots(figsize=(8, 5))
+    if reference_line is not None:
+        ax.axhline(reference_line, color="k", linestyle="--", linewidth=0.8,
+                   alpha=0.6)
+
+    for label in labels:
+        x_values, y_values = series[label]
+        ax.scatter(x_values, y_values, s=55, color=colour_of[label], label=label,
+                   edgecolor="black", linewidth=0.4, zorder=3)
+
+    if annotate is not None and labels:
+        x_values, y_values = series[labels[0]]
+        for x, y, name in zip(x_values, y_values, annotate):
+            ax.annotate(name, (x, y), textcoords="offset points", xytext=(6, 4),
+                        fontsize=7, color="#555555")
+
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8)
+    fig.tight_layout()
     return _save(fig, save_path)

@@ -1,9 +1,20 @@
 # =====================================================================
-# config.yaml — THE single source of truth for the UNSEEN NBS pilot.
+# config.yaml — THE single source of truth for the UNSEEN NBS experiment.
 #
 # Everything that might change between runs, scenarios, or storylines lives
-# HERE, not in the code. Going from the 1-storyline pilot to the full
-# 5-storyline experiment should be an edit to this file, not a code change.
+# HERE, not in the code. Adding the two undelivered storylines (F and G) should
+# be an edit to this file, not a code change.
+#
+# THE SHAPE, since 2026-08-05. A storyline OWNS its run files:
+#
+#   scenarios  -- land-cover configurations. Identity only: id, label, which one
+#                 is the baseline. No filenames.
+#   storylines -- one extreme event each. Carries `dir` and a `runs` mapping of
+#                 scenario id -> filename, so the same three land covers can be
+#                 delivered once per event.
+#
+# Before this the filename lived on the scenario, which only worked while there
+# was exactly one storyline. `io.open_scenario` therefore takes BOTH ids.
 #
 # Paths are relative to the repository root (the folder holding this file).
 # load_config() in src/io.py resolves them to absolute paths, so the notebook
@@ -17,16 +28,19 @@ project:
 
 paths:
   data_root: data
-  # The raw SEAS5.1 rainfall forcing, used only as an independent cross-check that
-  # t0 is the rainfall peak. It lived under data/old/seas_driving/, which was
-  # deleted when the superseded delivery was cleaned up, so the check is currently
-  # skipped (see `driving_available` on the storyline below). Nothing depends on
-  # it: the same rainfall is in every model output as `precip`, and t0 is confirmed
-  # from that. Restore the file and flip the flag to re-enable the check.
+  # FALLBACK location for a storyline's raw rainfall forcing. A storyline that
+  # declares its own `dir` finds `driving_file` there instead, which is how the
+  # seven catalogue events work: each ships its own Rainf.nc beside its runs. Only
+  # the pilot falls back here, and its file was deleted with data/old/, so its
+  # cross-check is skipped (`driving_available: false`). Nothing depends on it:
+  # the same rainfall is in every model output as `precip`.
   driving_dir: data/old/seas_driving
   pft_frac_dir: data/PFT_fracs          # per-scenario PFT fraction inputs
   outputs_figures: outputs/figures
   outputs_tables: outputs/tables
+  # Notebook 02 writes into a subdirectory of each, so the seven-event artefacts
+  # never overwrite the pilot's. Notebook 01 writes to the parent, unchanged.
+  seven_events_subdir: seven_events
 
 # ---------------------------------------------------------------------
 # Boundaries. EXACTLY ONE layer carries `role: analysis` -- that polygon, and
@@ -50,6 +64,33 @@ boundaries:
   # `center` is the honest choice for a real drainage area. `intersect` was
   # correct for the much smaller district, where the edge effect was minor.
   clip_method: center
+
+  # ---- Per-sub-basin analysis (notebook 02) -------------------------------
+  # The whole-catchment rule above CANNOT be used per sub-basin. Two of the nine
+  # (PFAF 1815005 at 165 km2 and 1815007 at 287 km2) contain no cell CENTRE at
+  # all, and a third contains one, so `center` yields empty or single-cell
+  # basins. Notebook 02 therefore:
+  #
+  #   1. clips with `subcatchment_clip_method` (intersect, 51 cells) -- a
+  #      SUPERSET, so no cell that overlaps any basin is missing; then
+  #   2. weights each cell by the FRACTION of its 0.25 degree footprint lying
+  #      inside the basin, times cos(latitude), times the land mask.
+  #
+  # Clip generously, weight exactly. Every basin then gets 3 to 20 contributing
+  # cells and is 100% covered by land cells. See metrics.subcatchment_weights.
+  #
+  # This makes the union ~1.4% lower than notebook 01's whole-cell number
+  # (76.24 vs 77.30 mm/day peak on Event A). Notebook 02 prints both once rather
+  # than assuming the difference is negligible.
+  subcatchment_clip_method: intersect
+  # HydroBASINS field naming each sub-basin. PFAF_ID, not HYBAS_ID: it is the
+  # shorter of the two and unique within this file.
+  subcatchment_id_field: PFAF_ID
+  # Panel order for every 9-panel grid. `elevation` sorts lowland to highland so
+  # the grids read as a topographic gradient, which is the axis the analysis
+  # tests. `id` sorts by PFAF_ID instead.
+  subcatchment_order: elevation
+
   layers:
     catchment:
       file: Morondava_subcatchments/Morondava_subcatchments.shp
@@ -96,14 +137,40 @@ windows:
   wide:   [-30, 30]
 
 # ---------------------------------------------------------------------
-# Storylines. A list of records so 1 -> 5 storylines is a YAML edit.
-# t0 is ALWAYS the rainfall-forcing peak, never a runoff peak.
+# Storylines. Seven extreme events (A-G) from the Morondava flood catalogue,
+# plus the superseded pilot. A list of records, so delivering F and G is a YAML
+# edit.
+#
+# WHERE THESE COME FROM. docs/Events_from_Morondava_River_Catalogue.pdf. GloFAS
+# (LISFLOOD driven by SEAS5) discharge was pooled over 1993-2016 seasonal
+# forecasts, fidelity-tested per target-month and lead-time pair, giving 1750
+# virtual years. February daily discharge at the `near-city` grid point was
+# peak-over-threshold sampled at the 95th percentile, declustered to 428
+# independent extremes, and a GPD fitted for return periods. Filtering to
+# forecasts initialised at least three months ahead (JULES spin-up) and to return
+# periods of 100 years or more gives the sub-catalogue. Seven events were then
+# picked for intensity AND phenomenological diversity, not intensity alone.
+#
+# t0 IS THE RAINFALL PEAK, NEVER A DISCHARGE PEAK. The catalogue's "Event Date"
+# is the GloFAS near-city DISCHARGE peak, a different quantity: it is a routed
+# response, downstream and lagged. `t0` below is the on-grid catchment-mean
+# rainfall peak from the delivered forcing, which is what the JULES runs see.
+# `catalogue_peak_date` keeps the discharge date alongside it so the two are
+# never confused. Rainfall leads discharge by 0 or 1 day on every delivered
+# event, which is the sanity check, not an assumption.
+#
+# The catalogue reports intensity as a GPD return period, not as a rainfall
+# depth, so there is no `peak_precip_mm_nominal` for A-G. Only the pilot has one.
 # ---------------------------------------------------------------------
 storylines:
-  - id: ens0_2010init
-    label: "SEAS5.1 Ens0 (init 2010-10-01)"
+  # ---- The pilot: SUPERSEDED by the catalogue, retained so notebook 01 runs ---
+  # Not one of the seven. A separate SEAS5.1 realisation analysed before the
+  # catalogue was delivered. Kept because notebook 01 is the written-up pilot
+  # narrative and its results are quoted in README.md and data_notes.md.
+  - id: pilot_ens0_2010init
+    label: "Pilot: SEAS5.1 Ens0 (init 2010-10-01)"
     t0: 2011-02-16                  # rainfall peak over Morondava (verified on-grid)
-    peak_precip_mm_nominal: 218     # documented catalogue value
+    peak_precip_mm_nominal: 218     # documented value; see the gap below
     # On the delivered 0.25 deg grid the Morondava peak is 197.4 mm/day (peak cell)
     # / 123.3 (catchment mean). The peak CELL is unchanged by the 2026-08 switch from
     # the district to the catchment -- same cell -- while the catchment mean fell from
@@ -112,44 +179,200 @@ storylines:
     # the soil problem that was fixed. The pipeline computes and reports the on-grid
     # value; 218 is retained here only as the documented nominal.
     phenomenon: "Tropical cyclone, Mozambique Channel"
-    driving_file: Rainf.nc          # filename under paths.driving_dir
-    driving_available: false        # data/old/ deleted; t0 cross-check is skipped
+    dir: pilot
+    runs:
+      degraded:           seas5.1_adj_current_withoutTriff_withAdjCurrDump.Daily.nc
+      restored:           seas5.1_restored_withoutTriff_withResDump.Daily.nc
+      restored_multi_use: seas5.1_approp_combos_withoutTriff_withAppComDump.Daily.nc
+    driving_file: Rainf.nc
+    # The raw driving file lived under data/old/seas_driving/, deleted when the
+    # superseded delivery was cleaned up. Nothing depends on it: the same rainfall
+    # is in every model output as `precip`. The seven events each ship their own
+    # Rainf.nc, so only the pilot skips this cross-check.
+    driving_available: false
+    available: true
     is_pilot: true
+
+  # ---- The seven catalogue events ----------------------------------------
+  - id: event_A
+    label: "A: most intense (2679 yr)"
+    t0: 2012-02-03                  # on-grid rainfall peak; catalogue discharge peak same day
+    catalogue_peak_date: 2012-02-03
+    return_period_years: 2679
+    subcatalogue_rank: 0
+    peak_ratio: 0.86                # upstream / near-city peak discharge
+    init_date: 2011-11-01
+    ensemble_member: 23
+    phenomenon: "Indian Ocean tropical cyclone, landfall SE Madagascar, crosses the island"
+    dir: Seven_events/Event_A
+    runs:
+      degraded:           seas5_eventA_adj_current_withoutTriff.Daily.nc
+      restored:           seas5_eventA_restored_withoutTriff.Daily.nc
+      restored_multi_use: seas5_eventA_approp_combos_withoutTriff.Daily.nc
+    driving_file: Rainf.nc
+    driving_available: true
+    available: true
+
+  - id: event_B
+    label: "B: upstream-driven (317 yr)"
+    t0: 2016-02-08                  # rainfall peak leads the catalogue discharge peak by 1 day
+    catalogue_peak_date: 2016-02-09
+    return_period_years: 317
+    subcatalogue_rank: 5
+    peak_ratio: 1.17
+    init_date: 2015-11-01
+    ensemble_member: 18
+    phenomenon: "Cyclone striking the east coast; heaviest rain over the eastern catchment"
+    dir: Seven_events/Event_B
+    runs:
+      degraded:           seas5_eventB_adj_current_withoutTriff.Daily.nc
+      restored:           seas5_eventB_restored_withoutTriff.Daily.nc
+      restored_multi_use: seas5_eventB_approp_combos_withoutTriff.Daily.nc
+    driving_file: Rainf.nc
+    driving_available: true
+    available: true
+
+  - id: event_C
+    label: "C: upstream-driven (160 yr)"
+    t0: 1999-02-17                  # rainfall peak leads the catalogue discharge peak by 1 day
+    catalogue_peak_date: 1999-02-18
+    return_period_years: 160
+    subcatalogue_rank: 17
+    peak_ratio: 1.00
+    init_date: 1998-11-01
+    ensemble_member: 13
+    phenomenon: "Cyclone propagating south, landfall on the NW coast"
+    dir: Seven_events/Event_C
+    runs:
+      degraded:           seas5_eventC_adj_current_withoutTriff.Daily.nc
+      restored:           seas5_eventC_restored_withoutTriff.Daily.nc
+      restored_multi_use: seas5_eventC_approp_combos_withoutTriff.Daily.nc
+    driving_file: Rainf.nc
+    driving_available: true
+    available: true
+
+  - id: event_D
+    label: "D: downstream-driven (420 yr)"
+    t0: 2006-02-21                  # on-grid rainfall peak; catalogue discharge peak same day
+    catalogue_peak_date: 2006-02-21
+    return_period_years: 420
+    subcatalogue_rank: 3
+    peak_ratio: 0.59
+    init_date: 2005-11-01
+    ensemble_member: 1
+    phenomenon: "Cyclone striking the east coast and overtopping the mountain range"
+    dir: Seven_events/Event_D
+    runs:
+      degraded:           seas5_eventD_adj_current_withoutTriff.Daily.nc
+      restored:           seas5_eventD_restored_withoutTriff.Daily.nc
+      restored_multi_use: seas5_eventD_approp_combos_withoutTriff.Daily.nc
+    driving_file: Rainf.nc
+    driving_available: true
+    available: true
+
+  - id: event_E
+    label: "E: downstream-driven (168 yr)"
+    t0: 2007-02-04                  # rainfall peak leads the catalogue discharge peak by 1 day
+    catalogue_peak_date: 2007-02-05
+    return_period_years: 168
+    subcatalogue_rank: 14
+    peak_ratio: 0.53
+    init_date: 2006-11-01
+    ensemble_member: 20
+    phenomenon: "Cyclogenesis in the Mozambique Channel; rain concentrated downstream"
+    dir: Seven_events/Event_E
+    runs:
+      degraded:           seas5_eventE_adj_current_withoutTriff.Daily.nc
+      restored:           seas5_eventE_restored_withoutTriff.Daily.nc
+      restored_multi_use: seas5_eventE_approp_combos_withoutTriff.Daily.nc
+    driving_file: Rainf.nc
+    driving_available: true
+    available: true
+
+  # F and G are the TWO DOUBLE-PEAK EVENTS, and they are the reason `t0` and
+  # `catalogue_peak_date` are separate fields rather than one.
+  #
+  # On A-E the rainfall peak leads the catalogue's discharge peak by 0 or 1 day. On
+  # these two it leads by 11 and 7 days, because the largest RAINFALL drives what the
+  # catalogue calls the SECONDARY discharge peak, and the MAIN discharge peak follows
+  # a later, smaller burst falling on ground the first one already wet. Both dates sit
+  # inside the narrow [-10, +20] window, so the whole double-peak sequence is analysed;
+  # verified, not assumed.
+  #
+  # t0 stays the rainfall peak regardless. Anchoring on the discharge peak instead
+  # would move the window 7 to 11 days later and cut off the rainfall that caused it.
+  - id: event_F
+    label: "F: double peak (207 yr)"
+    t0: 1998-02-12                  # on-grid rainfall peak; discharge peak is 11 days later
+    catalogue_peak_date: 1998-02-23
+    return_period_years: 207
+    subcatalogue_rank: 10
+    peak_ratio: 0.76
+    init_date: 1997-11-01
+    ensemble_member: 20
+    phenomenon: "Stationary disturbance, Mozambique Channel; secondary peak ~10 days earlier"
+    dir: Seven_events/Event_F
+    runs:
+      degraded:           seas5_eventF_adj_current_withoutTriff.Daily.nc
+      restored:           seas5_eventF_restored_withoutTriff.Daily.nc
+      restored_multi_use: seas5_eventF_approp_combos_withoutTriff.Daily.nc
+    driving_file: Rainf.nc
+    driving_available: true
+    available: true
+
+  - id: event_G
+    label: "G: double peak (143 yr)"
+    t0: 2004-02-27                  # on-grid rainfall peak; discharge peak is 7 days later
+    catalogue_peak_date: 2004-03-05
+    return_period_years: 143
+    subcatalogue_rank: 19
+    peak_ratio: 0.83
+    init_date: 2003-11-01
+    ensemble_member: 14
+    phenomenon: "Stationary disturbance, Mozambique Channel; secondary peak ~7 days earlier"
+    dir: Seven_events/Event_G
+    runs:
+      degraded:           seas5_eventG_adj_current_withoutTriff.Daily.nc
+      restored:           seas5_eventG_restored_withoutTriff.Daily.nc
+      restored_multi_use: seas5_eventG_approp_combos_withoutTriff.Daily.nc
+    driving_file: Rainf.nc
+    driving_available: true
+    available: true
 
 # ---------------------------------------------------------------------
 # Scenarios = land-cover configurations. EXACTLY ONE has is_baseline: true.
-# Every other scenario is compared against that baseline for the same storyline.
+# Every other scenario is compared against that baseline for the SAME storyline.
 #
-# `available` records whether the file is IN HAND. The full experiment is five
-# land covers; the July 2026 delivery withdrew the two afforestation runs, so
-# they stay listed (with their expected filenames) but are skipped by the loader
-# and the notebook. Re-enabling one is a single-word edit -- no code change.
+# IDENTITY ONLY -- no filenames. Which file holds a given land cover depends on
+# the storyline, so the mapping lives in `storylines[].runs` above. A scenario
+# here says what the land cover IS, not where any one run of it was written.
+#
+# `available` records whether the land cover is IN HAND AT ALL. The full
+# experiment is five; the July 2026 delivery withdrew the two afforestation runs
+# and the catalogue delivery did not reinstate them, so they stay listed but are
+# skipped by the loader and every notebook. Re-enabling one means flipping this
+# word AND adding the filename to each storyline's `runs` -- no code change.
 # ---------------------------------------------------------------------
 scenarios:
   - id: degraded
     label: "Current (degraded)"
-    file: seas5.1_adj_current_withoutTriff_withAdjCurrDump.Daily.nc
     is_baseline: true
     available: true
   - id: restored
     label: "Fully restored"
-    file: seas5.1_restored_withoutTriff_withResDump.Daily.nc
     is_baseline: false
     available: true
   - id: restored_multi_use
     label: "Restored, multi-use"
-    file: seas5.1_approp_combos_withoutTriff_withAppComDump.Daily.nc
     is_baseline: false
     available: true
     mapping_confidence: inferred    # "approp_combos" -> multi-use is inferred; verify
   - id: aff_exotics
     label: "Misguided afforestation (exotic)"
-    file: seas5.1_afforest_exotic.Daily.nc
     is_baseline: false
     available: false                # withdrawn from the July 2026 delivery
   - id: aff_indigenous
     label: "Misguided afforestation (indigenous)"
-    file: seas5.1_afforest_indi.Daily.nc
     is_baseline: false
     available: false                # withdrawn from the July 2026 delivery
 
@@ -180,12 +403,18 @@ scenarios:
 # `degraded` needs no entry: its main run IS cover=degraded + dump=degraded, so it
 # is already the common-dump reference. That is why only two files were delivered.
 # ---------------------------------------------------------------------
+#
+# `storyline_id` records WHICH event each twin belongs to. They were delivered
+# for the pilot only, so notebook 02 has no decomposition to run and answers the
+# mechanism question a different way (see its section 12).
 dump_sensitivity:
   - scenario_id: restored
+    storyline_id: pilot_ens0_2010init
     dump_from: degraded
     file: dump_sensitivity/seas5.1_restored_withoutTriff_withAdjCurrDump.Daily.nc
     available: true
   - scenario_id: restored_multi_use
+    storyline_id: pilot_ens0_2010init
     dump_from: degraded
     file: dump_sensitivity/seas5.1_approp_combos_withoutTriff_withAdjCurrDump.Daily.nc
     available: true
@@ -265,6 +494,14 @@ variables:
   runoff:         {var: runoff,        kind: flux,  units_out: "mm/day"}
   surf_runoff:    {var: surf_roff,     kind: flux,  units_out: "mm/day"}
   subsurf_runoff: {var: sub_surf_roff, kind: flux,  units_out: "mm/day"}
+  # Saturation-excess ("Dunne") surface runoff: the part of surf_runoff generated
+  # because the soil is already full, as opposed to because rain arrives faster
+  # than it can infiltrate. surf_runoff MINUS this is the infiltration-excess
+  # (Hortonian) part, which is where the land-cover effect turns out to sit. A
+  # diagnostic used only by notebook 02's mechanism appendix, but it belongs here
+  # rather than being read raw so it gets the same flux conversion, sentinel
+  # masking and end-of-period time fix as everything else.
+  sat_excess_runoff: {var: sat_excess_roff, kind: flux, units_out: "mm/day"}
   et:             {var: latent_heat,   kind: flux,  units_out: "mm/day",
                    divide_by: latent_heat_of_vaporisation}
   # Retained as a cross-check on the ET definition above, NOT as the headline ET.
@@ -348,6 +585,35 @@ land_cover:
   # Figure 09 does NOT use this. It frames on the modelled domain, derived from the
   # delivered grid by `io.model_domain_extent` so it cannot drift from the delivery.
   regional_extent: [41.0, 51.5, -26.5, -11.0]
+
+# ---------------------------------------------------------------------
+# Elevation. Used two ways in notebook 02: the thematic map in section 2, and
+# the mean elevation per sub-basin that section 7c plots runoff change against.
+# Both read the same raster, so map and analysis cannot disagree.
+#
+# NOT IN THE MODEL OUTPUT. JULES writes no orography field -- all 55 delivered
+# variables were checked. The sub-basin shapefile does carry HydroATLAS
+# `ele_mt_sav`, but that is a different product at a different resolution, so
+# using it for the numbers and a DEM for the map would mean two sources
+# disagreeing on the figure a reader compares them on.
+#
+# Extracted ONCE by `scripts/fetch_elevation.py`:
+#
+#   uv run python scripts/fetch_elevation.py
+#
+# Unlike the land-cover export that script needs NO external GDAL: Copernicus
+# GLO-90 ships as cloud-optimised GeoTIFF on AWS open data, which the pinned
+# rasterio reads over /vsicurl/ with windowed reads. It needs network once, about
+# 40 MB. Without the output file notebook 02 prints a note and skips both the
+# thematic map and the elevation analysis, exactly as it does for land cover.
+# ---------------------------------------------------------------------
+elevation:
+  file: derived/elevation.tif
+  source: "Copernicus DEM GLO-90 (3 arc-second COG, AWS open data, no auth)"
+  # What the fetch script crops to: the catchment (43.46-45.55 E, -21.53 to
+  # -19.64) with a margin, on whole degrees because the tiles are 1 x 1 degree.
+  # CHANGING THIS requires re-running the script.
+  bbox: [43.0, 46.0, -22.0, -19.0]
 
 constants:
   seconds_per_day: 86400

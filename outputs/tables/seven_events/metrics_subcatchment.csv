@@ -1,0 +1,190 @@
+storyline,subcatchment,scenario,max_1day_runoff_mm_per_day,event_total_runoff_mm,antecedent_soil_moisture_mm
+A: most intense (2679 yr),SB7,Current (degraded),84.217,155.994,567.382
+A: most intense (2679 yr),SB5,Current (degraded),103.787,256.036,942.831
+A: most intense (2679 yr),SB9,Current (degraded),64.395,166.295,598.709
+A: most intense (2679 yr),SB1,Current (degraded),88.704,182.007,821.191
+A: most intense (2679 yr),SB3,Current (degraded),68.175,172.004,720.226
+A: most intense (2679 yr),SB8,Current (degraded),78.389,189.305,576.054
+A: most intense (2679 yr),SB2,Current (degraded),50.842,125.8,618.225
+A: most intense (2679 yr),SB6,Current (degraded),92.643,277.22,610.566
+A: most intense (2679 yr),SB4,Current (degraded),63.407,157.411,549.763
+A: most intense (2679 yr),SB7,Fully restored,79.586,146.705,564.076
+A: most intense (2679 yr),SB5,Fully restored,100.868,250.598,941.826
+A: most intense (2679 yr),SB9,Fully restored,59.946,154.804,597.101
+A: most intense (2679 yr),SB1,Fully restored,77.218,162.301,806.109
+A: most intense (2679 yr),SB3,Fully restored,62.473,159.715,711.652
+A: most intense (2679 yr),SB8,Fully restored,68.006,167.246,568.928
+A: most intense (2679 yr),SB2,Fully restored,40.789,102.483,597.896
+A: most intense (2679 yr),SB6,Fully restored,71.163,226.222,604.305
+A: most intense (2679 yr),SB4,Fully restored,45.09,120.225,535.725
+A: most intense (2679 yr),SB7,"Restored, multi-use",79.585,146.82,564.382
+A: most intense (2679 yr),SB5,"Restored, multi-use",101.011,250.834,941.192
+A: most intense (2679 yr),SB9,"Restored, multi-use",60.559,156.433,597.727
+A: most intense (2679 yr),SB1,"Restored, multi-use",77.687,163.09,808.26
+A: most intense (2679 yr),SB3,"Restored, multi-use",63.653,162.145,713.831
+A: most intense (2679 yr),SB8,"Restored, multi-use",69.713,170.337,571.536
+A: most intense (2679 yr),SB2,"Restored, multi-use",41.709,104.112,600.626
+A: most intense (2679 yr),SB6,"Restored, multi-use",71.748,227.532,603.713
+A: most intense (2679 yr),SB4,"Restored, multi-use",46.189,122.196,537.004
+B: upstream-driven (317 yr),SB7,Current (degraded),16.636,41.96,334.415
+B: upstream-driven (317 yr),SB5,Current (degraded),25.779,108.584,792.087
+B: upstream-driven (317 yr),SB9,Current (degraded),20.296,44.376,335.064
+B: upstream-driven (317 yr),SB1,Current (degraded),11.342,54.5,682.788
+B: upstream-driven (317 yr),SB3,Current (degraded),15.204,58.716,515.088
+B: upstream-driven (317 yr),SB8,Current (degraded),14.314,62.111,328.029
+B: upstream-driven (317 yr),SB2,Current (degraded),5.048,31.578,402.369
+B: upstream-driven (317 yr),SB6,Current (degraded),36.532,120.236,349.439
+B: upstream-driven (317 yr),SB4,Current (degraded),15.899,51.339,315.314
+B: upstream-driven (317 yr),SB7,Fully restored,14.331,36.123,325.253
+B: upstream-driven (317 yr),SB5,Fully restored,24.455,105.572,788.162
+B: upstream-driven (317 yr),SB9,Fully restored,17.706,37.782,327.309
+B: upstream-driven (317 yr),SB1,Fully restored,9.427,49.561,657.339
+B: upstream-driven (317 yr),SB3,Fully restored,14.367,55.569,501.855
+B: upstream-driven (317 yr),SB8,Fully restored,9.725,46.758,307.725
+B: upstream-driven (317 yr),SB2,Fully restored,4.133,26.102,372.295
+B: upstream-driven (317 yr),SB6,Fully restored,21.022,76.585,305.471
+B: upstream-driven (317 yr),SB4,Fully restored,8.398,32.94,280.97
+B: upstream-driven (317 yr),SB7,"Restored, multi-use",14.374,36.197,326.108
+B: upstream-driven (317 yr),SB5,"Restored, multi-use",24.556,105.651,788.577
+B: upstream-driven (317 yr),SB9,"Restored, multi-use",18.014,38.378,328.36
+B: upstream-driven (317 yr),SB1,"Restored, multi-use",9.436,49.59,658.453
+B: upstream-driven (317 yr),SB3,"Restored, multi-use",14.507,56.086,504.712
+B: upstream-driven (317 yr),SB8,"Restored, multi-use",9.905,47.741,310.489
+B: upstream-driven (317 yr),SB2,"Restored, multi-use",4.145,26.262,374.53
+B: upstream-driven (317 yr),SB6,"Restored, multi-use",21.161,77.12,305.804
+B: upstream-driven (317 yr),SB4,"Restored, multi-use",8.532,33.369,281.805
+C: upstream-driven (160 yr),SB7,Current (degraded),24.661,57.268,608.58
+C: upstream-driven (160 yr),SB5,Current (degraded),39.799,138.877,961.507
+C: upstream-driven (160 yr),SB9,Current (degraded),51.624,87.086,622.359
+C: upstream-driven (160 yr),SB1,Current (degraded),24.19,105.073,861.25
+C: upstream-driven (160 yr),SB3,Current (degraded),17.378,81.809,736.036
+C: upstream-driven (160 yr),SB8,Current (degraded),31.804,80.914,593.935
+C: upstream-driven (160 yr),SB2,Current (degraded),6.361,50.872,627.164
+C: upstream-driven (160 yr),SB6,Current (degraded),56.922,126.163,602.575
+C: upstream-driven (160 yr),SB4,Current (degraded),15.494,60.348,557.465
+C: upstream-driven (160 yr),SB7,Fully restored,22.235,52.645,605.864
+C: upstream-driven (160 yr),SB5,Fully restored,38.351,136.36,959.987
+C: upstream-driven (160 yr),SB9,Fully restored,48.54,81.486,621.364
+C: upstream-driven (160 yr),SB1,Fully restored,21.417,97.683,853.455
+C: upstream-driven (160 yr),SB3,Fully restored,16.61,78.249,728.479
+C: upstream-driven (160 yr),SB8,Fully restored,24.951,70.052,588.152
+C: upstream-driven (160 yr),SB2,Fully restored,6.108,45.105,609.826
+C: upstream-driven (160 yr),SB6,Fully restored,38.521,98.724,596.053
+C: upstream-driven (160 yr),SB4,Fully restored,10.206,47.489,542.777
+C: upstream-driven (160 yr),SB7,"Restored, multi-use",22.254,52.691,605.979
+C: upstream-driven (160 yr),SB5,"Restored, multi-use",38.602,136.284,960.454
+C: upstream-driven (160 yr),SB9,"Restored, multi-use",49.076,82.311,622.601
+C: upstream-driven (160 yr),SB1,"Restored, multi-use",21.452,97.883,853.821
+C: upstream-driven (160 yr),SB3,"Restored, multi-use",16.814,79.029,730.224
+C: upstream-driven (160 yr),SB8,"Restored, multi-use",25.565,71.207,589.795
+C: upstream-driven (160 yr),SB2,"Restored, multi-use",6.12,45.439,610.959
+C: upstream-driven (160 yr),SB6,"Restored, multi-use",38.818,99.285,596.921
+C: upstream-driven (160 yr),SB4,"Restored, multi-use",10.421,48.001,543.533
+D: downstream-driven (420 yr),SB7,Current (degraded),102.479,209.565,586.001
+D: downstream-driven (420 yr),SB5,Current (degraded),122.843,321.198,948.806
+D: downstream-driven (420 yr),SB9,Current (degraded),92.323,180.451,604.941
+D: downstream-driven (420 yr),SB1,Current (degraded),97.317,176.1,849.103
+D: downstream-driven (420 yr),SB3,Current (degraded),74.431,208.701,718.723
+D: downstream-driven (420 yr),SB8,Current (degraded),79.725,196.634,576.358
+D: downstream-driven (420 yr),SB2,Current (degraded),76.17,135.697,613.095
+D: downstream-driven (420 yr),SB6,Current (degraded),58.135,194.613,595.926
+D: downstream-driven (420 yr),SB4,Current (degraded),51.519,153.309,535.539
+D: downstream-driven (420 yr),SB7,Fully restored,97.614,198.824,582.537
+D: downstream-driven (420 yr),SB5,Fully restored,119.274,314.533,946.547
+D: downstream-driven (420 yr),SB9,Fully restored,85.494,166.908,601.38
+D: downstream-driven (420 yr),SB1,Fully restored,84.647,159.354,842.338
+D: downstream-driven (420 yr),SB3,Fully restored,67.475,195.713,711.559
+D: downstream-driven (420 yr),SB8,Fully restored,69.801,176.464,566.513
+D: downstream-driven (420 yr),SB2,Fully restored,62.122,113.431,595.338
+D: downstream-driven (420 yr),SB6,Fully restored,43.949,162.462,583.156
+D: downstream-driven (420 yr),SB4,Fully restored,36.66,120.354,519.076
+D: downstream-driven (420 yr),SB7,"Restored, multi-use",97.748,199.037,582.733
+D: downstream-driven (420 yr),SB5,"Restored, multi-use",119.797,315.151,948.071
+D: downstream-driven (420 yr),SB9,"Restored, multi-use",86.594,168.902,603.346
+D: downstream-driven (420 yr),SB1,"Restored, multi-use",85.074,159.879,842.923
+D: downstream-driven (420 yr),SB3,"Restored, multi-use",68.934,198.924,713.809
+D: downstream-driven (420 yr),SB8,"Restored, multi-use",71.372,179.586,569.718
+D: downstream-driven (420 yr),SB2,"Restored, multi-use",62.991,114.741,595.954
+D: downstream-driven (420 yr),SB6,"Restored, multi-use",44.414,163.667,584.863
+D: downstream-driven (420 yr),SB4,"Restored, multi-use",37.883,122.835,520.972
+E: downstream-driven (168 yr),SB7,Current (degraded),66.311,243.593,538.581
+E: downstream-driven (168 yr),SB5,Current (degraded),85.041,431.001,928.003
+E: downstream-driven (168 yr),SB9,Current (degraded),44.388,191.057,580.42
+E: downstream-driven (168 yr),SB1,Current (degraded),50.432,315.347,828.695
+E: downstream-driven (168 yr),SB3,Current (degraded),48.84,271.109,702.01
+E: downstream-driven (168 yr),SB8,Current (degraded),47.743,216.531,545.326
+E: downstream-driven (168 yr),SB2,Current (degraded),21.335,159.84,601.069
+E: downstream-driven (168 yr),SB6,Current (degraded),27.034,195.899,570.088
+E: downstream-driven (168 yr),SB4,Current (degraded),33.726,172.86,506.612
+E: downstream-driven (168 yr),SB7,Fully restored,62.413,224.91,535.805
+E: downstream-driven (168 yr),SB5,Fully restored,82.37,420.642,926.575
+E: downstream-driven (168 yr),SB9,Fully restored,40.309,171.842,581.15
+E: downstream-driven (168 yr),SB1,Fully restored,43.275,282.328,820.915
+E: downstream-driven (168 yr),SB3,Fully restored,45.57,256.888,692.361
+E: downstream-driven (168 yr),SB8,Fully restored,42.446,190.851,538.068
+E: downstream-driven (168 yr),SB2,Fully restored,16.742,135.673,579.569
+E: downstream-driven (168 yr),SB6,Fully restored,22.074,157.332,554.998
+E: downstream-driven (168 yr),SB4,Fully restored,25.008,134.901,486.043
+E: downstream-driven (168 yr),SB7,"Restored, multi-use",62.619,225.342,540.125
+E: downstream-driven (168 yr),SB5,"Restored, multi-use",82.618,421.45,928.188
+E: downstream-driven (168 yr),SB9,"Restored, multi-use",40.984,174.474,581.533
+E: downstream-driven (168 yr),SB1,"Restored, multi-use",43.305,282.692,821.883
+E: downstream-driven (168 yr),SB3,"Restored, multi-use",46.266,259.825,695.688
+E: downstream-driven (168 yr),SB8,"Restored, multi-use",43.543,194.657,539.477
+E: downstream-driven (168 yr),SB2,"Restored, multi-use",16.833,136.759,583.482
+E: downstream-driven (168 yr),SB6,"Restored, multi-use",22.424,158.631,555.556
+E: downstream-driven (168 yr),SB4,"Restored, multi-use",25.513,136.727,487.407
+F: double peak (207 yr),SB7,Current (degraded),80.539,173.398,474.795
+F: double peak (207 yr),SB5,Current (degraded),100.147,324.715,891.782
+F: double peak (207 yr),SB9,Current (degraded),67.682,161.107,485.85
+F: double peak (207 yr),SB1,Current (degraded),45.742,178.322,795.442
+F: double peak (207 yr),SB3,Current (degraded),60.781,184.961,640.486
+F: double peak (207 yr),SB8,Current (degraded),56.809,156.984,483.362
+F: double peak (207 yr),SB2,Current (degraded),31.227,97.422,528.55
+F: double peak (207 yr),SB6,Current (degraded),30.349,156.28,532.806
+F: double peak (207 yr),SB4,Current (degraded),41.787,123.55,452.736
+F: double peak (207 yr),SB7,Fully restored,75.717,159.595,468.239
+F: double peak (207 yr),SB5,Fully restored,97.186,316.938,888.499
+F: double peak (207 yr),SB9,Fully restored,61.714,144.88,479.644
+F: double peak (207 yr),SB1,Fully restored,39.631,158.374,781.923
+F: double peak (207 yr),SB3,Fully restored,55.681,174.155,626.666
+F: double peak (207 yr),SB8,Fully restored,50.0,135.706,471.056
+F: double peak (207 yr),SB2,Fully restored,23.089,80.049,499.625
+F: double peak (207 yr),SB6,Fully restored,24.414,120.849,516.166
+F: double peak (207 yr),SB4,Fully restored,29.52,91.794,423.688
+F: double peak (207 yr),SB7,"Restored, multi-use",76.009,160.147,468.772
+F: double peak (207 yr),SB5,"Restored, multi-use",97.581,317.657,888.995
+F: double peak (207 yr),SB9,"Restored, multi-use",62.661,146.998,481.415
+F: double peak (207 yr),SB1,"Restored, multi-use",39.577,158.54,782.776
+F: double peak (207 yr),SB3,"Restored, multi-use",56.872,176.729,630.677
+F: double peak (207 yr),SB8,"Restored, multi-use",51.053,138.371,474.087
+F: double peak (207 yr),SB2,"Restored, multi-use",23.588,80.887,501.796
+F: double peak (207 yr),SB6,"Restored, multi-use",24.802,121.875,516.626
+F: double peak (207 yr),SB4,"Restored, multi-use",30.428,93.471,425.208
+G: double peak (143 yr),SB7,Current (degraded),20.421,122.486,691.744
+G: double peak (143 yr),SB5,Current (degraded),33.584,260.868,1006.482
+G: double peak (143 yr),SB9,Current (degraded),19.411,141.317,693.965
+G: double peak (143 yr),SB1,Current (degraded),17.635,146.469,904.987
+G: double peak (143 yr),SB3,Current (degraded),17.819,164.174,795.486
+G: double peak (143 yr),SB8,Current (degraded),19.43,165.503,672.132
+G: double peak (143 yr),SB2,Current (degraded),10.034,119.039,697.451
+G: double peak (143 yr),SB6,Current (degraded),28.175,239.918,673.927
+G: double peak (143 yr),SB4,Current (degraded),14.334,136.797,626.703
+G: double peak (143 yr),SB7,Fully restored,18.718,113.842,692.138
+G: double peak (143 yr),SB5,Fully restored,32.474,256.354,1006.378
+G: double peak (143 yr),SB9,Fully restored,18.367,131.274,696.892
+G: double peak (143 yr),SB1,Fully restored,15.778,136.986,906.09
+G: double peak (143 yr),SB3,Fully restored,16.842,156.4,794.449
+G: double peak (143 yr),SB8,Fully restored,16.416,148.96,670.593
+G: double peak (143 yr),SB2,Fully restored,8.234,103.558,695.35
+G: double peak (143 yr),SB6,Fully restored,21.539,202.163,673.641
+G: double peak (143 yr),SB4,Fully restored,10.739,114.169,625.846
+G: double peak (143 yr),SB7,"Restored, multi-use",18.706,113.969,692.93
+G: double peak (143 yr),SB5,"Restored, multi-use",32.545,256.564,1007.498
+G: double peak (143 yr),SB9,"Restored, multi-use",18.469,132.473,696.641
+G: double peak (143 yr),SB1,"Restored, multi-use",15.752,137.309,906.681
+G: double peak (143 yr),SB3,"Restored, multi-use",16.967,157.937,794.816
+G: double peak (143 yr),SB8,"Restored, multi-use",16.666,150.363,672.748
+G: double peak (143 yr),SB2,"Restored, multi-use",8.425,104.606,695.768
+G: double peak (143 yr),SB6,"Restored, multi-use",21.559,202.833,674.462
+G: double peak (143 yr),SB4,"Restored, multi-use",10.908,115.141,626.147

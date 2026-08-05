@@ -184,6 +184,132 @@ def catchment_mean(da):
     return result
 
 
+# ---------------------------------------------------------------------------
+# Per-sub-basin aggregation
+# ---------------------------------------------------------------------------
+def subcatchment_weights(field2d, subcatchments, cell_size: float | None = None):
+    """Area-overlap weights for aggregating a model field to each sub-basin.
+
+    WHY THIS EXISTS. The whole-catchment rule (keep a cell if its CENTRE falls
+    inside the polygon) cannot be applied per sub-basin. Two of the nine
+    Morondava sub-basins are smaller than a single 0.25 degree grid cell and
+    contain no cell centre at all, and a third contains one, so centre selection
+    yields empty or single-cell basins. Footprint intersection instead gives the
+    165 km2 basin three whole cells, an area overshoot of about 14x, and lets
+    neighbouring basins double-count the same cell at full weight.
+
+    So: weight each cell by the FRACTION of its footprint lying inside the basin,
+    times cos(latitude), times the land mask. A cell straddling two basins
+    contributes to both in proportion to how much of it lies in each, and the
+    nine weight fields sum to the weight field of their union. Every Morondava
+    basin then draws on 3 to 20 cells and is 100% covered by land cells.
+
+    Clip generously, weight exactly: pass a field clipped with
+    ``method="intersect"`` (a superset), not ``"center"``, or cells the small
+    basins depend on will already have been dropped.
+
+    Parameters
+    ----------
+    field2d : xarray.DataArray
+        Any 2-D ``(y, x)`` slice of the model output carrying the 2-D
+        ``latitude``/``longitude`` coordinates. Only its geometry and its NaN
+        pattern are used: NaN marks ocean and outside-the-clip cells, both of
+        which must not contribute. Pass a real variable at one time step, e.g.
+        ``clipped["runoff"].isel(time=0)``.
+    subcatchments : geopandas.GeoDataFrame
+        One row per basin, in the order the panels should appear. From
+        :func:`src.io.load_subcatchments`.
+    cell_size : float, optional
+        Grid spacing in degrees. Inferred from the coordinates when omitted,
+        which is right for any regular grid.
+
+    Returns
+    -------
+    xarray.DataArray
+        Dims ``(subcatchment, y, x)``, coordinate ``subcatchment`` taking the
+        labels in ``subcatchments["subcatchment"]``. Unnormalised: weights are in
+        square degrees times cos(latitude), and :func:`subcatchment_mean` divides
+        by their sum. Zero everywhere a cell does not overlap that basin.
+    """
+    import shapely
+    import xarray as xr
+
+    longitude = field2d["longitude"].values
+    latitude = field2d["latitude"].values
+    if cell_size is None:
+        cell_size = float(np.nanmedian(np.abs(np.diff(longitude, axis=1))))
+    half = cell_size / 2
+
+    # Every cell's footprint, once. shapely's vectorised ops take whole arrays, so
+    # this is one call per basin rather than one per cell.
+    footprints = shapely.box(longitude - half, latitude - half,
+                             longitude + half, latitude + half)
+    # NaN marks ocean and cells outside the clip. Excluding them here (rather than
+    # relying on skipna later) is what makes a coastal basin's weights land-only,
+    # so its mean is not diluted by sea cells that overlap it geometrically.
+    is_land = np.isfinite(field2d.values)
+    cos_latitude = np.cos(np.deg2rad(latitude))
+
+    weights = np.zeros((len(subcatchments), *longitude.shape), dtype="float64")
+    for row, geometry in enumerate(subcatchments.geometry):
+        overlap_area = shapely.area(shapely.intersection(footprints, geometry))
+        weights[row] = np.where(is_land, overlap_area * cos_latitude, 0.0)
+
+    return xr.DataArray(
+        weights,
+        dims=("subcatchment", *field2d.dims),
+        coords={"subcatchment": list(subcatchments["subcatchment"]),
+                "latitude": field2d["latitude"], "longitude": field2d["longitude"]},
+        name="subcatchment_weights",
+        attrs={"description": "fractional cell-in-basin area x cos(latitude), land only",
+               "units": "deg2"},
+    )
+
+
+def subcatchment_mean(da, weights):
+    """Area-weighted, NaN-aware spatial mean over each sub-basin (a MEAN, not a sum).
+
+    The per-sub-basin analogue of :func:`catchment_mean`. Weighting is by the
+    fraction of each grid cell lying inside the basin, times cos(latitude), times
+    the land mask — see :func:`subcatchment_weights` for why cell-centre selection
+    cannot be used here.
+
+    Parameters
+    ----------
+    da : xarray.DataArray
+        Gridded, dims including ``(y, x)``, e.g. ``clipped["runoff"]``. Other
+        dims (time, soil) pass through untouched.
+    weights : xarray.DataArray
+        From :func:`subcatchment_weights`, built once per grid and reused. Its
+        ``(y, x)`` geometry must match ``da``'s.
+
+    Returns
+    -------
+    xarray.DataArray
+        The spatial dims replaced by a ``subcatchment`` dim, e.g. dims
+        ``(time, subcatchment)`` for a daily field. Units are carried through
+        unchanged, so a mm/day field gives a mm/day series per basin.
+    """
+    spatial_dims = [d for d in da.dims if d in ("y", "x", "lat", "lon")]
+    if not spatial_dims:
+        raise ValueError(
+            f"subcatchment_mean needs a gridded array; got dims {da.dims}. "
+            f"It aggregates a FIELD to basins, so a catchment series is already "
+            f"past the point where this applies."
+        )
+    # weighted().mean() would renormalise per basin using only the non-NaN cells,
+    # which is what we want, but the weights already carry the land mask, so a
+    # plain weighted sum over a NaN-filled field is both simpler and equivalent.
+    filled = da.fillna(0.0)
+    total = (filled * weights).sum(dim=spatial_dims)
+    result = total / weights.sum(dim=spatial_dims)
+    result.attrs["units"] = da.attrs.get("units", "")
+    result.attrs["aggregation"] = (
+        "area-weighted (cell-in-basin fraction x cos lat) sub-basin mean, land only"
+    )
+    return result
+
+
 def compare_to_baseline(scenario_value, baseline_value):
     """Absolute and percentage change of a metric relative to the degraded baseline.
 
