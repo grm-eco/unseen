@@ -18,7 +18,7 @@ Two notebooks:
   kept only for its dump-sensitivity decomposition, delivered for that storyline alone.
 
 A run is a (land cover, event) pair, so filenames live under each storyline's `runs`
-block in `config.yaml`, not on the scenario. Absorbing a new delivery is a YAML edit.
+block in `config.yaml`, not on the scenario. Absorbing a new delivery requires a YAML edit.
 
 
 ## Setup
@@ -52,9 +52,6 @@ source and fails. Use an x86-64 Windows machine.
 
 Never `pip install` or `conda install` into the environment. Use `uv add <package>` and
 `uv run <command>`.
-
-Every command below is a single line, and `$PWD` expands in bash, zsh and PowerShell
-alike. Run them from the repo root.
 
 ### Data
 
@@ -132,13 +129,7 @@ jupytext needs an absolute path there; a relative one fails. A full pass over bo
 notebooks takes about 40 minutes.
 
 Notebook 01 writes to `outputs/figures/` and `outputs/tables/`; notebook 02 writes to a
-`seven_events/` subdirectory of each, so neither overwrites the other. The CSVs come out
-byte-identical whichever path produced them, and `.gitattributes` normalises line
-endings so a Windows run does not return a diff in every table.
-
-Before calling a change done, check all four: tests pass, both headless `.py` files exit
-0, the executed notebooks have no error cells and one image per figure (37 for notebook
-01, 44 for notebook 02), and the CSVs match between the two paths.
+`seven_events/` subdirectory of each, so neither overwrites the other. 
 
 
 ## Optional: elevation
@@ -156,38 +147,6 @@ Needs network once, about 40 MB, and writes `data/derived/elevation.tif`. No ext
 GDAL required: the tiles are cloud-optimised GeoTIFF on AWS open data with no
 authentication, and the pinned `rasterio` reads them over `/vsicurl/`. Re-run only if
 `elevation.bbox` in `config.yaml` changes.
-
-
-## Optional: land-cover figure
-
-Needed only for `09_land_cover_by_scenario.png`. Without it the notebooks print a note
-and carry on.
-
-The land cover ships as rasters inside an ArcGIS geodatabase
-(`data/landcover_arcgis.gdb`). Reading those needs GDAL 3.7+ with raster support in its
-`OpenFileGDB` driver, which this project's `rasterio` wheel lacks. Adding the `gdal`
-package would drag in system headers and a compiler and break differently on every
-machine, so extraction is a one-time step outside the environment:
-
-```bash
-uv run python scripts/export_land_cover.py
-```
-
-It writes GeoTIFFs and a class/colour table to `data/derived/`, one raster per scenario,
-remapped onto one shared code scheme so a single colour lookup is correct for all of
-them. Re-run if the geodatabase or `data/colours_lc_classes.xlsx` changes.
-
-The script finds a usable GDAL itself, testing candidates by opening the geodatabase
-rather than trusting version numbers: PATH first, then conda and mamba environments
-under your home directory, then Homebrew on macOS and OSGeo4W or QGIS on Windows. If it
-finds none it says so and stops. Get one with:
-
-```bash
-conda create -n gdal -c conda-forge gdal
-```
-
-`brew install gdal` on macOS and the OSGeo4W installer on Windows are alternatives.
-Nothing needs activating: the script only borrows `gdalinfo` and `gdal_translate`.
 
 ## Layout
 
@@ -234,25 +193,8 @@ Whole catchment, degraded baseline, max 1-day runoff:
   and runoff. The rest do not, because the catalogue selects on GloFAS discharge at one
   river cell while we measure catchment-mean runoff over 21,658 km2. Return period is a
   poor predictor of how extreme an event looks in our metric.
-- The benefit may shrink as events grow (rho = +0.45), but with seven events p = 0.310.
-  Direction only, not a result.
 
 Caveats in `data_notes.md`, "Results: the seven events".
-
-### The pilot (notebook 01)
-
-One storyline, catchment scale, degraded baseline. The event sits outside the whole
-1980-2014 record: 123.3 mm/day catchment rainfall and 68.6 mm/day runoff, against
-historical annual-maximum medians of 45.8 and 12.3, with zero of 35 years reaching
-either. Restoration cuts peak 1-day runoff from 68.6 to 60.0 mm/day (fully restored) and
-60.9 (multi-use), and the `data/dump_sensitivity/` runs attribute ~91% of that to land
-cover acting during the event rather than a head start from spin-up. Over the 35-year
-record the same covers lower typical annual flood peaks by ~20%, a bigger relative
-effect than on the extreme event.
-
-Those figures are over the catchment. The pilot originally summarised over the ADM2
-district, giving 168.9 / 115.3 mm/day and a ~5% reduction: same model output, different
-averaging area. Anything quoting the old numbers predates 2026-08-03.
 
 ### Where to look
 
