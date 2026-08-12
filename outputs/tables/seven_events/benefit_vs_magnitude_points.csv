@@ -1,0 +1,127 @@
+storyline,subcatchment,scenario,basin_peak_runoff_mm_per_day,absolute_mm_per_day,percent,basin_peak_rainfall_mm_per_day,return_period_years,union_peak_rainfall_mm_per_day,union_peak_runoff_mm_per_day
+A: most intense (2679 yr),SB7,Fully restored,84.217,-4.631,-5.499,135.864,2679,136.0,76.2
+A: most intense (2679 yr),SB7,"Restored, multi-use",84.217,-4.632,-5.5,135.864,2679,136.0,76.2
+A: most intense (2679 yr),SB5,Fully restored,103.787,-2.919,-2.812,135.864,2679,136.0,76.2
+A: most intense (2679 yr),SB5,"Restored, multi-use",103.787,-2.776,-2.675,135.864,2679,136.0,76.2
+A: most intense (2679 yr),SB9,Fully restored,64.395,-4.449,-6.909,117.888,2679,136.0,76.2
+A: most intense (2679 yr),SB9,"Restored, multi-use",64.395,-3.836,-5.957,117.888,2679,136.0,76.2
+A: most intense (2679 yr),SB1,Fully restored,88.704,-11.486,-12.949,127.389,2679,136.0,76.2
+A: most intense (2679 yr),SB1,"Restored, multi-use",88.704,-11.017,-12.42,127.389,2679,136.0,76.2
+A: most intense (2679 yr),SB3,Fully restored,68.175,-5.702,-8.364,125.206,2679,136.0,76.2
+A: most intense (2679 yr),SB3,"Restored, multi-use",68.175,-4.522,-6.633,125.206,2679,136.0,76.2
+A: most intense (2679 yr),SB8,Fully restored,78.389,-10.383,-13.245,141.631,2679,136.0,76.2
+A: most intense (2679 yr),SB8,"Restored, multi-use",78.389,-8.676,-11.068,141.631,2679,136.0,76.2
+A: most intense (2679 yr),SB2,Fully restored,50.842,-10.053,-19.773,116.714,2679,136.0,76.2
+A: most intense (2679 yr),SB2,"Restored, multi-use",50.842,-9.133,-17.963,116.714,2679,136.0,76.2
+A: most intense (2679 yr),SB6,Fully restored,92.643,-21.48,-23.186,154.421,2679,136.0,76.2
+A: most intense (2679 yr),SB6,"Restored, multi-use",92.643,-20.895,-22.554,154.421,2679,136.0,76.2
+A: most intense (2679 yr),SB4,Fully restored,63.407,-18.317,-28.888,133.499,2679,136.0,76.2
+A: most intense (2679 yr),SB4,"Restored, multi-use",63.407,-17.218,-27.155,133.499,2679,136.0,76.2
+B: upstream-driven (317 yr),SB7,Fully restored,16.636,-2.305,-13.855,53.192,317,51.4,17.4
+B: upstream-driven (317 yr),SB7,"Restored, multi-use",16.636,-2.262,-13.597,53.192,317,51.4,17.4
+B: upstream-driven (317 yr),SB5,Fully restored,25.779,-1.324,-5.136,53.192,317,51.4,17.4
+B: upstream-driven (317 yr),SB5,"Restored, multi-use",25.779,-1.223,-4.744,53.192,317,51.4,17.4
+B: upstream-driven (317 yr),SB9,Fully restored,20.296,-2.59,-12.761,62.963,317,51.4,17.4
+B: upstream-driven (317 yr),SB9,"Restored, multi-use",20.296,-2.282,-11.244,62.963,317,51.4,17.4
+B: upstream-driven (317 yr),SB1,Fully restored,11.342,-1.915,-16.884,31.6,317,51.4,17.4
+B: upstream-driven (317 yr),SB1,"Restored, multi-use",11.342,-1.906,-16.805,31.6,317,51.4,17.4
+B: upstream-driven (317 yr),SB3,Fully restored,15.204,-0.837,-5.505,46.76,317,51.4,17.4
+B: upstream-driven (317 yr),SB3,"Restored, multi-use",15.204,-0.697,-4.584,46.76,317,51.4,17.4
+B: upstream-driven (317 yr),SB8,Fully restored,14.314,-4.589,-32.06,49.061,317,51.4,17.4
+B: upstream-driven (317 yr),SB8,"Restored, multi-use",14.314,-4.409,-30.802,49.061,317,51.4,17.4
+B: upstream-driven (317 yr),SB2,Fully restored,5.048,-0.915,-18.126,32.281,317,51.4,17.4
+B: upstream-driven (317 yr),SB2,"Restored, multi-use",5.048,-0.903,-17.888,32.281,317,51.4,17.4
+B: upstream-driven (317 yr),SB6,Fully restored,36.532,-15.51,-42.456,84.889,317,51.4,17.4
+B: upstream-driven (317 yr),SB6,"Restored, multi-use",36.532,-15.371,-42.075,84.889,317,51.4,17.4
+B: upstream-driven (317 yr),SB4,Fully restored,15.899,-7.501,-47.179,52.442,317,51.4,17.4
+B: upstream-driven (317 yr),SB4,"Restored, multi-use",15.899,-7.367,-46.336,52.442,317,51.4,17.4
+C: upstream-driven (160 yr),SB7,Fully restored,24.661,-2.426,-9.837,61.279,160,66.4,30.4
+C: upstream-driven (160 yr),SB7,"Restored, multi-use",24.661,-2.407,-9.76,61.279,160,66.4,30.4
+C: upstream-driven (160 yr),SB5,Fully restored,39.799,-1.448,-3.638,61.279,160,66.4,30.4
+C: upstream-driven (160 yr),SB5,"Restored, multi-use",39.799,-1.197,-3.008,61.279,160,66.4,30.4
+C: upstream-driven (160 yr),SB9,Fully restored,51.624,-3.084,-5.974,98.455,160,66.4,30.4
+C: upstream-driven (160 yr),SB9,"Restored, multi-use",51.624,-2.548,-4.936,98.455,160,66.4,30.4
+C: upstream-driven (160 yr),SB1,Fully restored,24.19,-2.773,-11.463,36.562,160,66.4,30.4
+C: upstream-driven (160 yr),SB1,"Restored, multi-use",24.19,-2.738,-11.319,36.562,160,66.4,30.4
+C: upstream-driven (160 yr),SB3,Fully restored,17.378,-0.768,-4.419,41.992,160,66.4,30.4
+C: upstream-driven (160 yr),SB3,"Restored, multi-use",17.378,-0.564,-3.245,41.992,160,66.4,30.4
+C: upstream-driven (160 yr),SB8,Fully restored,31.804,-6.853,-21.548,77.381,160,66.4,30.4
+C: upstream-driven (160 yr),SB8,"Restored, multi-use",31.804,-6.239,-19.617,77.381,160,66.4,30.4
+C: upstream-driven (160 yr),SB2,Fully restored,6.361,-0.253,-3.977,19.0,160,66.4,30.4
+C: upstream-driven (160 yr),SB2,"Restored, multi-use",6.361,-0.241,-3.789,19.0,160,66.4,30.4
+C: upstream-driven (160 yr),SB6,Fully restored,56.922,-18.401,-32.327,109.505,160,66.4,30.4
+C: upstream-driven (160 yr),SB6,"Restored, multi-use",56.922,-18.104,-31.805,109.505,160,66.4,30.4
+C: upstream-driven (160 yr),SB4,Fully restored,15.494,-5.288,-34.129,50.879,160,66.4,30.4
+C: upstream-driven (160 yr),SB4,"Restored, multi-use",15.494,-5.073,-32.742,50.879,160,66.4,30.4
+D: downstream-driven (420 yr),SB7,Fully restored,102.479,-4.865,-4.747,157.349,420,108.1,55.5
+D: downstream-driven (420 yr),SB7,"Restored, multi-use",102.479,-4.731,-4.617,157.349,420,108.1,55.5
+D: downstream-driven (420 yr),SB5,Fully restored,122.843,-3.569,-2.905,157.349,420,108.1,55.5
+D: downstream-driven (420 yr),SB5,"Restored, multi-use",122.843,-3.046,-2.48,157.349,420,108.1,55.5
+D: downstream-driven (420 yr),SB9,Fully restored,92.323,-6.829,-7.397,153.996,420,108.1,55.5
+D: downstream-driven (420 yr),SB9,"Restored, multi-use",92.323,-5.729,-6.205,153.996,420,108.1,55.5
+D: downstream-driven (420 yr),SB1,Fully restored,97.317,-12.67,-13.019,136.888,420,108.1,55.5
+D: downstream-driven (420 yr),SB1,"Restored, multi-use",97.317,-12.243,-12.581,136.888,420,108.1,55.5
+D: downstream-driven (420 yr),SB3,Fully restored,74.431,-6.956,-9.346,134.533,420,108.1,55.5
+D: downstream-driven (420 yr),SB3,"Restored, multi-use",74.431,-5.497,-7.385,134.533,420,108.1,55.5
+D: downstream-driven (420 yr),SB8,Fully restored,79.725,-9.924,-12.448,144.942,420,108.1,55.5
+D: downstream-driven (420 yr),SB8,"Restored, multi-use",79.725,-8.353,-10.477,144.942,420,108.1,55.5
+D: downstream-driven (420 yr),SB2,Fully restored,76.17,-14.048,-18.443,151.788,420,108.1,55.5
+D: downstream-driven (420 yr),SB2,"Restored, multi-use",76.17,-13.179,-17.302,151.788,420,108.1,55.5
+D: downstream-driven (420 yr),SB6,Fully restored,58.135,-14.186,-24.402,113.803,420,108.1,55.5
+D: downstream-driven (420 yr),SB6,"Restored, multi-use",58.135,-13.721,-23.602,113.803,420,108.1,55.5
+D: downstream-driven (420 yr),SB4,Fully restored,51.519,-14.859,-28.842,117.132,420,108.1,55.5
+D: downstream-driven (420 yr),SB4,"Restored, multi-use",51.519,-13.636,-26.468,117.132,420,108.1,55.5
+E: downstream-driven (168 yr),SB7,Fully restored,66.311,-3.898,-5.878,113.8,168,75.9,34.7
+E: downstream-driven (168 yr),SB7,"Restored, multi-use",66.311,-3.692,-5.568,113.8,168,75.9,34.7
+E: downstream-driven (168 yr),SB5,Fully restored,85.041,-2.671,-3.141,113.8,168,75.9,34.7
+E: downstream-driven (168 yr),SB5,"Restored, multi-use",85.041,-2.423,-2.849,113.8,168,75.9,34.7
+E: downstream-driven (168 yr),SB9,Fully restored,44.388,-4.079,-9.189,93.401,168,75.9,34.7
+E: downstream-driven (168 yr),SB9,"Restored, multi-use",44.388,-3.404,-7.669,93.401,168,75.9,34.7
+E: downstream-driven (168 yr),SB1,Fully restored,50.432,-7.157,-14.191,79.067,168,75.9,34.7
+E: downstream-driven (168 yr),SB1,"Restored, multi-use",50.432,-7.127,-14.132,79.067,168,75.9,34.7
+E: downstream-driven (168 yr),SB3,Fully restored,48.84,-3.27,-6.695,93.71,168,75.9,34.7
+E: downstream-driven (168 yr),SB3,"Restored, multi-use",48.84,-2.574,-5.27,93.71,168,75.9,34.7
+E: downstream-driven (168 yr),SB8,Fully restored,47.743,-5.297,-11.095,97.732,168,75.9,34.7
+E: downstream-driven (168 yr),SB8,"Restored, multi-use",47.743,-4.2,-8.797,97.732,168,75.9,34.7
+E: downstream-driven (168 yr),SB2,Fully restored,21.335,-4.593,-21.528,65.521,168,75.9,34.7
+E: downstream-driven (168 yr),SB2,"Restored, multi-use",21.335,-4.502,-21.101,65.521,168,75.9,34.7
+E: downstream-driven (168 yr),SB6,Fully restored,27.034,-4.96,-18.347,62.206,168,75.9,34.7
+E: downstream-driven (168 yr),SB6,"Restored, multi-use",27.034,-4.61,-17.053,62.206,168,75.9,34.7
+E: downstream-driven (168 yr),SB4,Fully restored,33.726,-8.718,-25.849,87.055,168,75.9,34.7
+E: downstream-driven (168 yr),SB4,"Restored, multi-use",33.726,-8.213,-24.352,87.055,168,75.9,34.7
+F: double peak (207 yr),SB7,Fully restored,80.539,-4.822,-5.987,133.484,207,93.9,43.5
+F: double peak (207 yr),SB7,"Restored, multi-use",80.539,-4.53,-5.625,133.484,207,93.9,43.5
+F: double peak (207 yr),SB5,Fully restored,100.147,-2.961,-2.957,133.484,207,93.9,43.5
+F: double peak (207 yr),SB5,"Restored, multi-use",100.147,-2.566,-2.562,133.484,207,93.9,43.5
+F: double peak (207 yr),SB9,Fully restored,67.682,-5.968,-8.818,125.934,207,93.9,43.5
+F: double peak (207 yr),SB9,"Restored, multi-use",67.682,-5.021,-7.419,125.934,207,93.9,43.5
+F: double peak (207 yr),SB1,Fully restored,45.742,-6.111,-13.36,70.252,207,93.9,43.5
+F: double peak (207 yr),SB1,"Restored, multi-use",45.742,-6.165,-13.478,70.252,207,93.9,43.5
+F: double peak (207 yr),SB3,Fully restored,60.781,-5.1,-8.391,117.301,207,93.9,43.5
+F: double peak (207 yr),SB3,"Restored, multi-use",60.781,-3.909,-6.431,117.301,207,93.9,43.5
+F: double peak (207 yr),SB8,Fully restored,56.809,-6.809,-11.986,113.832,207,93.9,43.5
+F: double peak (207 yr),SB8,"Restored, multi-use",56.809,-5.756,-10.132,113.832,207,93.9,43.5
+F: double peak (207 yr),SB2,Fully restored,31.227,-8.138,-26.061,93.681,207,93.9,43.5
+F: double peak (207 yr),SB2,"Restored, multi-use",31.227,-7.639,-24.463,93.681,207,93.9,43.5
+F: double peak (207 yr),SB6,Fully restored,30.349,-5.935,-19.556,69.395,207,93.9,43.5
+F: double peak (207 yr),SB6,"Restored, multi-use",30.349,-5.547,-18.277,69.395,207,93.9,43.5
+F: double peak (207 yr),SB4,Fully restored,41.787,-12.267,-29.356,105.532,207,93.9,43.5
+F: double peak (207 yr),SB4,"Restored, multi-use",41.787,-11.359,-27.183,105.532,207,93.9,43.5
+G: double peak (143 yr),SB7,Fully restored,20.421,-1.703,-8.339,50.842,143,46.0,17.6
+G: double peak (143 yr),SB7,"Restored, multi-use",20.421,-1.715,-8.398,50.842,143,46.0,17.6
+G: double peak (143 yr),SB5,Fully restored,33.584,-1.11,-3.305,50.842,143,46.0,17.6
+G: double peak (143 yr),SB5,"Restored, multi-use",33.584,-1.039,-3.094,50.842,143,46.0,17.6
+G: double peak (143 yr),SB9,Fully restored,19.411,-1.044,-5.378,47.333,143,46.0,17.6
+G: double peak (143 yr),SB9,"Restored, multi-use",19.411,-0.942,-4.853,47.333,143,46.0,17.6
+G: double peak (143 yr),SB1,Fully restored,17.635,-1.857,-10.53,31.777,143,46.0,17.6
+G: double peak (143 yr),SB1,"Restored, multi-use",17.635,-1.883,-10.678,31.777,143,46.0,17.6
+G: double peak (143 yr),SB3,Fully restored,17.819,-0.977,-5.483,43.424,143,46.0,17.6
+G: double peak (143 yr),SB3,"Restored, multi-use",17.819,-0.852,-4.781,43.424,143,46.0,17.6
+G: double peak (143 yr),SB8,Fully restored,19.43,-3.014,-15.512,52.813,143,46.0,17.6
+G: double peak (143 yr),SB8,"Restored, multi-use",19.43,-2.764,-14.225,52.813,143,46.0,17.6
+G: double peak (143 yr),SB2,Fully restored,10.034,-1.8,-17.939,35.496,143,46.0,17.6
+G: double peak (143 yr),SB2,"Restored, multi-use",10.034,-1.609,-16.035,35.496,143,46.0,17.6
+G: double peak (143 yr),SB6,Fully restored,28.175,-6.636,-23.553,56.351,143,46.0,17.6
+G: double peak (143 yr),SB6,"Restored, multi-use",28.175,-6.616,-23.482,56.351,143,46.0,17.6
+G: double peak (143 yr),SB4,Fully restored,14.334,-3.595,-25.08,46.058,143,46.0,17.6
+G: double peak (143 yr),SB4,"Restored, multi-use",14.334,-3.426,-23.901,46.058,143,46.0,17.6

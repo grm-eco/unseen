@@ -22,7 +22,7 @@
 #
 # Storyline source: flood catalogue from GloFAS discharge (LISFLOOD driven by SEAS5),
 # 1993-2016 seasonal forecasts pooled under the UNSEEN method. February discharge at a
-# river cell near Morondava, peak-over-threshold sampled, GPD-fitted return periods.
+# river cell near Morondava in subbasin SB6, peak-over-threshold sampled, GPD-fitted return periods.
 # Seven picked from the 100-year-and-rarer sub-catalogue for intensity AND
 # phenomenological variety: one intense cyclone, two upstream-driven, two
 # downstream-driven, two double-peaked. Return periods 143 to 2679 years.
@@ -38,26 +38,16 @@
 # axis in 7c.
 #
 # One metric: max 1-day catchment runoff, window -10 to +20 days from the rainfall
-# peak. Runoff here is sub-daily and flashy, so the daily max is the sharpest honest
-# measure available.
+# peak. 
 #
 # > Caveats:
 # >
-# > 1. Sub-basin means weight each cell by the fraction inside the basin, not by cell
-# >    centre. Two sub-basins hold no cell centre, so a centre rule cannot produce a
-# >    nine-basin breakdown. Section 3 measures how much the rule moves the answer.
-# > 2. Storms are far smaller than the catchment, so catchment-mean rainfall
-# >    understates what any one place received. Section 4 reports both.
-# > 3. Which file holds `restored_multi_use` is inferred from its filename
-# >    (`approp_combos`), not stated by the provider.
-# > 4. Three land covers, not the five designed for. Both misguided-afforestation runs
+# > 1. Three land covers, not the five designed for. Both misguided-afforestation runs
 # >    are undelivered, so nothing here tests whether badly chosen restoration makes
-# >    flooding worse. Both restoration scenarios in hand are good ones, so
-# >    "restoration reduces flooding" is a claim about these two, not about planting
-# >    trees generally.
-# > 5. Catalogue return periods are GloFAS discharge return periods at one river cell,
-# >    not of the runoff measured here. Event labels only; section 10 shows how weakly
-# >    they predict runoff extremity.
+# >    flooding worse. 
+# > 2. Catalogue return periods are GloFAS discharge return periods at one river cell,
+# >    not of the runoff measured here. Te events may be less unprecedented in terms of rainfall or runoff than the discharge they were selected based upon. 
+
 
 # %%
 # --- imports + headless-safe plotting ---------------------------------------
@@ -80,16 +70,20 @@ except NameError:
 # warning rather than closing them.
 matplotlib.rcParams["figure.max_open_warning"] = 0
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import xarray as xr
 
 from src.io import (load_config, load_map_boundaries, analysis_boundary_name,
                     available_scenarios, available_storylines,
-                    load_subcatchments, open_elevation, elevation_available,
+                    load_subcatchments, select_subcatchments,
+                    open_elevation, elevation_available,
                     open_scenario, open_historical, clip_to_morondava,
                     open_land_cover_map, load_land_cover_classes,
-                    land_cover_available, model_domain_extent, filename_slug)
+                    land_cover_available, model_domain_extent, raster_extent,
+                    filename_slug)
 from src.events import add_days_from_t0, find_rainfall_peak, select_window
 from src import metrics, plotting
 
@@ -123,6 +117,16 @@ tabdir.mkdir(parents=True, exist_ok=True)
 scenarios = available_scenarios(cfg)
 baseline_id = next(s["id"] for s in scenarios if s["is_baseline"])
 labels = {s["id"]: s["label"] for s in scenarios}
+
+# Figure styling, from config so a colour or a resolution is a YAML edit. One colour
+# and one marker per LAND COVER, fixed here and passed to every figure below, so a
+# land cover reads the same on all of them. Assigning colours per figure instead lets
+# the same cover pick up a different colour on a figure that draws only two of them.
+plotting.set_figure_dpi(cfg["plotting"].get("figure_dpi"))
+scenario_colour = plotting.series_colours(list(labels.values()),
+                                          cfg["plotting"]["category_colours"])
+scenario_marker = plotting.series_markers(list(labels.values()),
+                                          cfg["plotting"]["series_markers"])
 
 pending_scenarios = [s["label"] for s in cfg["scenarios"] if not s.get("available", True)]
 pending_storylines = [s["label"] for s in cfg["storylines"]
@@ -170,8 +174,7 @@ except Exception as exc:  # never let the cluster block the analysis
 # | `municipal` | reference | Morondava ADM2 district, 5,691 km2 |
 #
 # Catchment is the analysis unit because it is a drainage area, so a total over it
-# means something hydrologically. ADM2 district is political: orientation only, never
-# selects a cell.
+# means something hydrologically. ADM2 district is political and for orientation only.
 #
 # Sub-basins are map outline and analysis unit both, and need a different aggregation
 # rule from the whole catchment (section 3).
@@ -179,6 +182,12 @@ except Exception as exc:  # never let the cluster block the analysis
 # Sub-basins ordered by mean elevation throughout, coast to interior, so every 9-panel
 # grid reads left to right as a topographic gradient. `SB7` lowest at 13 m, `SB4`
 # highest at 277 m.
+#
+# `boundaries.subcatchment_selection` in `config.yaml` chooses which sub-basins the
+# per-basin figures and tables report. `all` is every one of them; a list, e.g.
+# `[SB4, SB6, SB9]`, narrows the view. It never moves a whole-catchment number: the
+# union is aggregated from the dissolved catchment polygon, not from the selected
+# rows, so the headline table reads the same either way.
 
 # %%
 # Load every boundary layer, then the sub-basins separately: `load_map_boundaries`
@@ -194,15 +203,28 @@ clip_method = cfg["boundaries"]["subcatchment_clip_method"]
 # instead) and only the thematic map and section 7c are skipped.
 HAS_ELEVATION = elevation_available(cfg)
 elevation = open_elevation(cfg["elevation"]["path"]) if HAS_ELEVATION else None
-subcatchments = load_subcatchments(cfg, elevation=elevation)
+
+# Two frames, deliberately. `subcatchments_all` is every basin in the shapefile and
+# describes the catchment: total area, the thematic map, and the parts-sum-to-whole
+# check in section 3. `subcatchments` is what `boundaries.subcatchment_selection`
+# asks the per-basin analysis to report, so the 9-panel grids and the per-basin
+# tables shrink together when it is narrowed. Neither can move a whole-catchment
+# number: those come from the dissolved catchment polygon, not from these rows.
+subcatchments_all = load_subcatchments(cfg, elevation=elevation)
+subcatchments = select_subcatchments(subcatchments_all, cfg)
 subcatchment_names = list(subcatchments["subcatchment"])
 
-print(f"analysis unit: {analysis_layer}, {len(subcatchments)} sub-basins, "
-      f"{subcatchments['SUB_AREA'].sum():,.0f} km2 total")
+print(f"analysis unit: {analysis_layer}, {len(subcatchments_all)} sub-basins, "
+      f"{subcatchments_all['SUB_AREA'].sum():,.0f} km2 total")
+if len(subcatchments) < len(subcatchments_all):
+    print(f"per-basin analysis restricted to {len(subcatchments)} of "
+          f"{len(subcatchments_all)} sub-basins: {', '.join(subcatchment_names)}")
+    print("  whole-catchment numbers still cover all "
+          f"{len(subcatchments_all)}")
 if HAS_ELEVATION:
     print(f"elevation: {cfg['elevation']['source']}")
-    print(subcatchments[["subcatchment", "PFAF_ID", "SUB_AREA",
-                         "mean_elevation_m"]].round(1).to_string(index=False))
+    print(subcatchments_all[["subcatchment", "PFAF_ID", "SUB_AREA",
+                             "mean_elevation_m"]].round(1).to_string(index=False))
 else:
     print("elevation raster not found, so the thematic map and section 7c are skipped.")
     print("  uv run python scripts/fetch_elevation.py")
@@ -215,7 +237,7 @@ else:
 # sub-basin codes used in every grid are located on the ground.
 if HAS_ELEVATION:
     fig_thematic = plotting.plot_thematic_map(
-        elevation, boundaries, subcatchments=subcatchments,
+        elevation, boundaries, subcatchments=subcatchments_all,
         ocean_colour="#" + cfg["land_cover"]["ocean_colour"],
         save_path=figdir / "00_thematic_elevation.png",
         title="Morondava catchment: elevation, sub-basins and boundaries",
@@ -240,16 +262,12 @@ else:
 # Footprint intersection is no better: three whole cells (~2,300 km2) for the 165 km2
 # basin, and neighbouring basins each counting the same cell at full weight.
 #
-# So: clip generously, weight exactly. Clip keeps every cell touching the catchment
+# So: clip and weight. Clip keeps every cell touching the catchment
 # (51 cells); each is weighted by the FRACTION of its footprint inside the basin, times
 # cos(latitude), times the land mask. A cell straddling two basins contributes to both
 # in proportion. Every basin draws on 3 to 20 cells, fully covered by land cells.
 #
-# The nine weight fields sum to the union's, so parts and whole agree by construction,
-# not coincidence.
-#
-# A choice, so measured not asserted: the cell below reports the whole-catchment peak
-# under both rules.
+# The nine weight fields sum to the union
 
 # %%
 # Two nested dicts, keyed storyline -> scenario:
@@ -278,7 +296,12 @@ print(f"loaded {len(storylines)} storylines x {len(scenarios)} land covers = "
 # expensive part. The reference field is any 2-D slice: only its geometry and its NaN
 # pattern (ocean, outside-clip) are read.
 reference_field = catchments[storylines[0]["id"]][baseline_id]["runoff"].isel(time=0)
-basin_weights = metrics.subcatchment_weights(reference_field, subcatchments)
+# All nine first, so the parts-sum-to-whole property below holds over the whole
+# catchment whatever `subcatchment_selection` says, then the reported subset. Selected
+# BY NAME, not by position: a selection can drop basins from anywhere in the elevation
+# order, and positional indexing would then quietly line values up with the wrong basin.
+basin_weights_all = metrics.subcatchment_weights(reference_field, subcatchments_all)
+basin_weights = basin_weights_all.sel(subcatchment=subcatchment_names)
 
 # The union under the SAME weighting, so a "whole catchment" number is the aggregate of
 # the sub-basin numbers rather than a differently-defined quantity. One row, so the
@@ -315,13 +338,10 @@ print(f"  difference: {100 * (fractional_peak / whole_cell_peak - 1):+.1f}%")
 # %% [markdown]
 # ## 4. Confirm the rainfall peak
 #
-# t0 is the rainfall-forcing peak, never a discharge or runoff peak. Anchoring on the
-# response would build the answer into the question: any rainfall-to-runoff lag must be
-# model output, not a window artefact.
+# t0 is the rainfall-forcing peak not discharge or runoff peak. 
 #
 # The catalogue's "Event Date" is a different quantity, the GloFAS discharge peak at a
-# river cell: routed, downstream, from a different model. They should not be identical,
-# and comparing them is the check.
+# river cell: routed, downstream, from a different model. They should not be identical.
 #
 # Five of seven lead by 0 or 1 day, as a small flashy catchment should. Double-peaked
 # F and G lead by 11 and 7 days, because the largest rainfall drives what the catalogue
@@ -337,12 +357,7 @@ print(f"  difference: {100 * (fractional_peak / whole_cell_peak - 1):+.1f}%")
 # weeks later. Anchoring on the cell would centre the analysis on a January storm 59
 # days from the flood the event was chosen for. The catchment mean is also what the
 # headline metric is built from, so forcing and response share a footprint.
-#
-# Catalogue intensity is a GPD return period, not a rainfall depth, so there is no
-# nominal mm/day to reconcile against. On-grid values are what the runs saw.
-#
-# The catchment-mean against peak-cell gap is worth reading on its own: these storms
-# are far smaller than the catchment.
+
 
 # %%
 # Per storyline: recompute the rainfall peak from the delivered forcing and check it
@@ -402,14 +417,19 @@ print(f"rainfall leads the discharge peak by {lead.min()} to {lead.max()} days "
 rainfall_check
 
 # %% [markdown]
-# ## 5. Catchment-average event time series
+# ## 5. Event time series
 #
-# One figure per storyline over the union of the nine sub-basins. Area-weighted
+# We produce figures for the union of all subbasins and per subbasin
+#
+# 5a is one figure per storyline over the union of the nine sub-basins. Area-weighted
 # (fractional cell-in-basin, cos-latitude), land-only spatial mean, plotted against
 # `days_from_t0` so land covers align on the rainfall peak and events stay comparable
 # despite falling in different years.
 #
-# What to look for: rainfall is identical across land covers by construction, sharing
+# 5b splits the same four variables by sub-basin: one figure per variable per
+# storyline, nine panels, one line per land cover. 
+#
+# Rainfall is identical across land covers by construction, sharing
 # one forcing. Any separation in the runoff panel is the land cover.
 
 # %%
@@ -426,10 +446,32 @@ catchment = {
     for sid_storyline, per_storyline in catchments.items()
 }
 
-# One stacked-panel figure per storyline: same panels every time, so the events can be
-# read against each other rather than each on its own terms.
+# The four variables the event narrative is told with, defined once and used by both
+# families below, so the union figure and the sub-basin figures cannot drift apart.
 PANEL_VARS = [("Rainfall", "precip"), ("Runoff", "runoff"),
               ("Soil moisture", "soil_moisture"), ("ET", "et")]
+BASIN_VARS = [var for _, var in PANEL_VARS]
+
+# The same series per SUB-BASIN: `basin_series[storyline][scenario][var]` is a
+# (time, subcatchment) array. Built once here and reused by sections 6, 10 and 13, so a
+# per-basin number cannot come from two different aggregations. Computed eagerly
+# because those sections each touch it several times and a lazy graph would be rebuilt
+# every time; the arrays are one run's days by a handful of basins, so this is small.
+basin_series = {
+    sid_storyline: {
+        sid: {var: metrics.subcatchment_mean(clipped[var], basin_weights).compute()
+              for var in BASIN_VARS}
+        for sid, clipped in per_storyline.items()
+    }
+    for sid_storyline, per_storyline in catchments.items()
+}
+
+# %% [markdown]
+# ### 5a. Whole catchment, all four variables on one figure
+
+# %%
+# One stacked-panel figure per storyline: same panels every time, so the events can be
+# read against each other rather than each on its own terms.
 event_series_figures = {}
 for storyline in storylines:
     sid_storyline = storyline["id"]
@@ -439,7 +481,7 @@ for storyline in storylines:
         for var_label, var in PANEL_VARS
     ]
     event_series_figures[sid_storyline] = plotting.plot_event_timeseries(
-        panels,
+        panels, colors=scenario_colour,
         save_path=figdir / f"01_event_timeseries_{sid_storyline}.png",
         title=f"{storyline['label']}: catchment response around t0 ({storyline['t0']})",
     )
@@ -447,19 +489,46 @@ for storyline in storylines:
 print(f"wrote {len(event_series_figures)} event time-series figures to {figdir}")
 
 # %% [markdown]
+# ### 5b. By sub-basin, one variable per figure
+#
+
+# %%
+# Variable outer, storyline inner, so the filenames sort by variable rather than
+# interleaving four variables per event.
+basin_series_figures = {}
+for var_label, var in PANEL_VARS:
+    for storyline in storylines:
+        sid_storyline = storyline["id"]
+        panels_by_basin = {
+            basin: {labels[sid]: select_window(
+                        basin_series[sid_storyline][sid][var].sel(subcatchment=basin),
+                        narrow)
+                    for sid in labels}
+            for basin in subcatchment_names
+        }
+        units = basin_series[sid_storyline][baseline_id][var].attrs.get("units", "")
+        key = (var, sid_storyline)
+        basin_series_figures[key] = plotting.plot_subcatchment_timeseries_grid(
+            panels_by_basin, colors=scenario_colour,
+            ylabel=f"{var_label} [{units}]",
+            save_path=(figdir / f"01b_event_timeseries_{filename_slug(var_label)}"
+                                f"_{sid_storyline}.png"),
+            title=f"{storyline['label']}: {var_label.lower()} by sub-basin",
+        )
+
+print(f"wrote {len(basin_series_figures)} sub-basin time-series figures "
+      f"({len(PANEL_VARS)} variables x {len(storylines)} storylines) to {figdir}")
+
+# %% [markdown]
 # ## 6. Event metrics
 #
-# Max 1-day runoff is the headline, window -10 to +20 days from t0. One metric, one
-# window, deliberately: a rolling multi-day mean of a flashy daily series tracks the
-# daily maximum too closely to count as independent evidence, and a wider window moves
-# event totals without moving the peak.
+# Max 1-day runoff is the headline, window -10 to +20 days from t0
 #
 # Two tables: union of the nine sub-basins, one row per storyline and land cover; then
 # the same metrics per sub-basin, which is what locates the effect.
 #
-# Lag is a result, never an assumption. t0 is fixed by rainfall, so wherever the runoff
-# peak lands is what the model produced. Expect it short at daily resolution in a
-# catchment this small and flashy.
+# t0 is fixed by rainfall, so wherever the runoff
+# peak lands is what the model produced.
 
 # %%
 # Union metrics: one row per (storyline, land cover). `peak_timing_and_lag` needs a
@@ -495,28 +564,33 @@ metrics_union
 
 # %%
 # Per-sub-basin metrics: one row per (storyline, sub-basin, land cover). The reductions
-# are vectorised over the `subcatchment` dim, so this is nine basins for the price of
-# one and the numbers cannot drift from the union's by using different code.
+# are vectorised over the `subcatchment` dim, so this is every basin for the price of
+# one and the numbers cannot drift from the union's by using different code. The series
+# come from `basin_series`, built once in section 5.
 rows = []
 for storyline in storylines:
     sid_storyline = storyline["id"]
     for sid in labels:
-        clipped = catchments[sid_storyline][sid]
-        runoff_by_basin = metrics.subcatchment_mean(clipped["runoff"], basin_weights)
-        soil_by_basin = metrics.subcatchment_mean(clipped["soil_moisture"],
-                                                  basin_weights)
-        max_1day = metrics.max_1day(runoff_by_basin, narrow)
-        event_totals = metrics.event_total(runoff_by_basin, narrow)
-        antecedent = metrics.antecedent_soil_moisture(soil_by_basin,
+        series_by_basin = basin_series[sid_storyline][sid]
+        max_1day = metrics.max_1day(series_by_basin["runoff"], narrow)
+        event_totals = metrics.event_total(series_by_basin["runoff"], narrow)
+        antecedent = metrics.antecedent_soil_moisture(series_by_basin["soil_moisture"],
                                                       days_before=abs(narrow[0]))
-        for index, basin in enumerate(subcatchment_names):
+        # Rainfall repeats across the three land covers, which share one forcing. Kept
+        # as a column anyway: sections 10, 11 and 13 all want per-basin rainfall, and a
+        # column they can join to beats three more re-aggregations.
+        max_1day_rain = metrics.max_1day(series_by_basin["precip"], narrow)
+        for basin in subcatchment_names:
             rows.append({
                 "storyline": storyline["label"],
                 "subcatchment": basin,
                 "scenario": labels[sid],
-                "max_1day_runoff_mm_per_day": float(max_1day.values[index]),
-                "event_total_runoff_mm": float(event_totals.values[index]),
-                "antecedent_soil_moisture_mm": float(antecedent.values[index]),
+                "max_1day_runoff_mm_per_day": float(max_1day.sel(subcatchment=basin)),
+                "max_1day_rainfall_mm_per_day": float(
+                    max_1day_rain.sel(subcatchment=basin)),
+                "event_total_runoff_mm": float(event_totals.sel(subcatchment=basin)),
+                "antecedent_soil_moisture_mm": float(
+                    antecedent.sel(subcatchment=basin)),
             })
 
 metrics_subcatchment = (pd.DataFrame(rows)
@@ -531,15 +605,12 @@ metrics_subcatchment.head(12)
 # ## 7. Change vs the degraded baseline
 #
 # Every scenario against `degraded` for the SAME storyline, absolute and percentage
-# change. Watch the sign: negative change in peak runoff means restoration damps the
-# flood response, the hypothesised NBS benefit.
+# change. negative change in peak runoff means restoration damps the
+# flood response
 #
 # ### 7a. By sub-basin
 #
-# One panel per (storyline, sub-basin), bars touching so the comparison stays within
-# the panel. Rows share a y-axis, columns do not: events differ in magnitude by a
-# factor of four, so one scale across the grid would flatten the smaller events, while
-# within a row bar heights stay comparable across sub-basins.
+# One panel per (storyline, sub-basin). Rows share a y-axis, columns do not
 #
 # Sub-basins run left to right, lowest mean elevation to highest.
 
@@ -558,7 +629,7 @@ grid_values = {
 }
 
 fig_subcatchment_bars = plotting.plot_subcatchment_bar_grid(
-    grid_values,
+    grid_values, colors=scenario_colour,
     save_path=figdir / "02_subcatchment_max1day_grid.png",
     title="Max 1-day runoff by storyline and sub-basin (sub-basins ordered by elevation)",
     ylabel="mm/day",
@@ -590,8 +661,7 @@ print(comparison_subcatchment.groupby("scenario")["percent"].describe()
 # %% [markdown]
 # ### 7b. Over the union of sub-basins
 #
-# Same analysis at catchment scale, the number a summary quotes. One panel per
-# storyline so events sit side by side, baseline bar outlined.
+# Same analysis at catchment scale
 
 # %%
 # Union-scale comparison, from the section 6 table so the two cannot disagree.
@@ -622,6 +692,7 @@ fig_union_bars = plotting.plot_subcatchment_bar_grid(
                                                          labels[sid])])
                           for sid in labels}
                          for storyline in storylines}},
+    colors=scenario_colour,
     save_path=figdir / "02b_union_max1day_bars.png",
     title="Max 1-day runoff over the whole catchment, by storyline",
     ylabel="mm/day",
@@ -632,10 +703,7 @@ comparison_union
 # %% [markdown]
 # ### 7c. Does the effect have a topographic signature?
 #
-# Percentage change in max 1-day runoff against sub-basin mean elevation, one series
-# per storyline. A consistent slope across events would be evidence the effect depends
-# on terrain; a scatter reordering the basins event to event would say it is set by
-# where the storm sat, not by the landscape.
+# Percentage change in max 1-day runoff against sub-basin mean elevation
 #
 # Read against the thematic map in section 2: low sub-basins are the coastal plain,
 # high ones the eastern edge where the escarpment begins.
@@ -652,27 +720,40 @@ if HAS_ELEVATION:
         elevation_series[storyline["label"]] = (
             subcatchments["mean_elevation_m"].values, subset["percent"].values)
 
+    # Seven storylines need seven colours AND seven marker shapes: the points of
+    # different events land close together on the same few basins, and hue alone does
+    # not separate them there.
     fig_elevation = plotting.plot_change_scatter(
         elevation_series,
+        colors=cfg["plotting"]["category_colours"],
+        markers=cfg["plotting"]["series_markers"],
         save_path=figdir / "02c_change_vs_elevation.png",
         title=f"Change in max 1-day runoff vs sub-basin elevation ({labels['restored']})",
+        xlabel="Elevation, sub-basin mean (m)",
         ylabel="change vs degraded (%)",
         annotate=subcatchment_names,
     )
 
     # Rank correlation, not linear: the question is whether the ordering is consistent,
-    # and Spearman does not assume the relationship is a straight line.
+    # and Spearman does not assume the relationship is a straight line. Skipped rather
+    # than reported as NaN when the selection leaves too few basins to rank: three is
+    # the fewest that can carry an ordering at all.
     from scipy.stats import spearmanr
-    rows = []
-    for storyline_label, (elevations, percents) in elevation_series.items():
-        correlation, p_value = spearmanr(elevations, percents)
-        rows.append({"storyline": storyline_label,
-                     "spearman_rho": round(float(correlation), 3),
-                     "p_value": round(float(p_value), 3)})
-    elevation_correlation = pd.DataFrame(rows)
-    elevation_correlation.to_csv(tabdir / "change_vs_elevation.csv", index=False)
-    print("Spearman rank correlation, sub-basin elevation vs percentage change:")
-    print(elevation_correlation.to_string(index=False))
+    if len(subcatchment_names) < 3:
+        elevation_correlation = None
+        print(f"elevation correlation skipped: {len(subcatchment_names)} sub-basin(s) "
+              "selected, too few to rank")
+    else:
+        rows = []
+        for storyline_label, (elevations, percents) in elevation_series.items():
+            correlation, p_value = spearmanr(elevations, percents)
+            rows.append({"storyline": storyline_label,
+                         "spearman_rho": round(float(correlation), 3),
+                         "p_value": round(float(p_value), 3)})
+        elevation_correlation = pd.DataFrame(rows)
+        elevation_correlation.to_csv(tabdir / "change_vs_elevation.csv", index=False)
+        print("Spearman rank correlation, sub-basin elevation vs percentage change:")
+        print(elevation_correlation.to_string(index=False))
 else:
     elevation_correlation = None
     print("elevation analysis skipped: no data/derived/elevation.tif")
@@ -683,11 +764,7 @@ else:
 # ### 8a. One panel per storyline
 #
 # Grid-cell peak 1-day runoff, each scenario minus degraded, diverging scale centred on
-# zero and SHARED across panels. The shared scale is the point: it shows one event's
-# response to be several times another's, which per-panel scaling hides.
-#
-# Full domain, all boundaries drawn: the response does not stop at the catchment
-# divide, and section 7's scalars summarise this field rather than exhaust it.
+# zero and SHARED across panels. 
 
 # %%
 # Per non-baseline scenario, a grid of (scenario minus degraded) over the storylines.
@@ -707,6 +784,7 @@ for sid in labels:
         fields[storyline["label"]] = absolute
     change_map_figures[sid] = plotting.plot_storyline_map_grid(
         fields, boundaries, map_layers=map_layers, extent=model_extent,
+        cmap=cfg["plotting"]["cmap_diverging"],
         save_path=figdir / f"03_change_{sid}_grid.png",
         title=f"Max 1-day runoff: {labels[sid]} minus {labels[baseline_id]}",
         units="mm/day",
@@ -717,35 +795,64 @@ print(f"wrote {len(change_map_figures)} spatial change grids to {figdir}")
 # %% [markdown]
 # ### 8b. The landscape each scenario represents
 #
-# Orientation figure. One panel per scenario showing THAT scenario's own land cover,
+# Orientation figure. One panel per scenario showing that scenario's own land cover,
 # UNLCCS classes from `data/landcover_arcgis.gdb`, framed on the modelled domain with
 # catchment, sub-basins, district and coastline over it.
-#
-# No model output here, deliberately: a 0.25 degree runoff field over a ~1 km
-# land-cover map invites the eye to read a cell-by-cell correspondence neither
-# resolution supports.
 #
 # Land cover varies between scenarios but not between storylines, so one figure serves
 # all seven events.
 #
-# Optional. GeoTIFFs come from `scripts/export_land_cover.py`, which needs an external
-# GDAL and is not part of `uv sync` (see the README). Without them this section prints
-# a note and skips.
+# Two views. The first frames on the modelled domain, which is what the runs saw. The
+# second covers the whole mapped region, southern and eastern Africa plus Madagascar,
+# because the restoration design is regional and the modelled domain is a small window
+# onto it. 
+
 
 # %%
+# Both figures share one load of the rasters and one class table.
 if land_cover_available(cfg, baseline_id):
     land_cover_by_scenario = {
         labels[sid]: open_land_cover_map(cfg["land_cover"]["map_paths"][sid])
         for sid in labels if sid in cfg["land_cover"]["map_paths"]
     }
+    land_cover_classes = load_land_cover_classes(
+        cfg["land_cover"]["class_table_path"])
+
     fig_land_cover = plotting.plot_land_cover_by_scenario(
-        land_cover_by_scenario,
-        load_land_cover_classes(cfg["land_cover"]["class_table_path"]),
+        land_cover_by_scenario, land_cover_classes,
         boundaries, map_layers=map_layers, extent=model_extent,
         ocean_color="#" + cfg["land_cover"]["ocean_colour"],
         save_path=figdir / "09_land_cover_by_scenario.png",
         title="Morondava: land cover by scenario, over the modelled domain",
     )
+
+    # The same three covers over the whole mapped region. The view comes from the
+    # raster itself (`io.raster_extent`), not from a configured extent, so widening
+    # the export widens the figure and the two cannot disagree. Skipped, with a note,
+    # if only the Madagascar exports are present: the regional files come from the
+    # same script but were added later.
+    regional_paths = cfg["land_cover"].get("regional_map_paths", {})
+    regional_by_scenario = {
+        labels[sid]: open_land_cover_map(regional_paths[sid])
+        for sid in labels
+        if sid in regional_paths and Path(regional_paths[sid]).is_file()
+    }
+    if regional_by_scenario:
+        # Taller panels and a third legend column: the region is 31 degrees of
+        # latitude against the modelled domain's 4, and carries more classes.
+        fig_land_cover_regional = plotting.plot_land_cover_by_scenario(
+            regional_by_scenario, land_cover_classes,
+            boundaries, map_layers=map_layers,
+            extent=raster_extent(next(iter(regional_by_scenario.values()))),
+            ocean_color="#" + cfg["land_cover"]["ocean_colour"],
+            panel_height=7.0, legend_ncol=3,
+            save_path=figdir / "09b_land_cover_regional.png",
+            title="Land cover by scenario, southern and eastern Africa",
+        )
+    else:
+        print("regional land-cover figure skipped: "
+              "data/derived/land_cover_*_regional.tif not found")
+        print("  re-run scripts/export_land_cover.py with a GDAL >= 3.7")
 else:
     print("Land-cover figure skipped: data/derived/land_cover_*.tif not found.")
     print("  uv run python scripts/export_land_cover.py")
@@ -758,20 +865,17 @@ else:
 #
 # Each run's land cover is baked into its output as `frac`, 13 surface types. Map every
 # type's fraction per scenario, so the differences driving the storyline comparison are
-# visible. Full domain, boundaries drawn, like the other maps.
+# visible. 
 #
 # One figure per surface type: `05_pft_fractions_<type>.png`, plus the difference
 # against degraded, `05b_pft_change_<type>.png`.
 #
 # Land cover is an ancillary input, so for a given scenario it should be identical in
 # every storyline: only the weather differs. One storyline's `frac` therefore describes
-# all of them. The cell below checks rather than assumes, since a delivery that quietly
-# varied vegetation between events would invalidate every comparison here and show up
-# nowhere else.
+# all of them. 
 #
 # All 13 types are drawn, including absent ones. Two (needleleaf deciduous tree,
-# snow / ice) are zero across the whole domain in every scenario and come out blank. A
-# real property of this delivery, so shown rather than hidden.
+# snow / ice) are zero across the whole domain in every scenario and come out blank. 
 
 # %%
 # Read `frac` directly rather than through open_scenario: it is an ancillary input, not
@@ -807,12 +911,10 @@ else:
 #
 # Absolute maps share a 0-1 scale, so a few percent of extra tree cover is hard to see.
 # Differencing puts the change on a symmetric scale: brown loses that surface type,
-# green gains it. Each figure carries its own scale, set by the largest change in that
-# type, so a type that barely moves is not flattened by one that moves a lot.
+# green gains it. 
 #
 # This is the land-cover forcing behind every runoff difference in sections 7 and 8.
-# Read them together: where the fraction changes most is where the peak runoff change
-# should appear.
+
 
 # %%
 # One loop, both figure families. `filename_slug` gives each surface type a filename a
@@ -841,17 +943,12 @@ print(f"wrote PFT maps for {len(SURFACE_TYPES)} surface types to {figdir}")
 # %% [markdown]
 # ## 10. Historical context: 1980-2014, observation-forced
 #
-# Historical runs forced by E2O (eartH2Observe) rather than a SEAS5.1 forecast. They
-# are what makes the word unprecedented mean anything: without a climatology, a big
-# number is just a big number.
+# Historical runs forced by E2O (eartH2Observe) rather than a SEAS5.1 forecast.
 #
 # Daily runs for all three land covers, 12,784 records, 1980-01-01 to 2014-12-31, so
-# the comparison is like-for-like: `metrics.annual_maximum` on a daily series is the
-# historical analogue of `max_1day`. Two numbers are comparable only if the same
-# operation produced them.
-#
-# Aggregated with the same sub-basin weights as the storylines, so a sub-basin's event
-# value and its own 35-year record cover the same cells.
+# the comparison is like-for-like: `metrics.annual_maximum` calculate the max values on a daily series observed over a year, and is
+# compared to `max_1day` in the SEAS5.1 forecasts driven data.
+
 
 # %%
 # Historical series per land cover, at both scales. This is the heaviest cell in the
@@ -882,26 +979,27 @@ print(f"forcing: {cfg['historical']['forcing']}")
 #
 # Annual maximum 1-day catchment rainfall, one box per sub-basin, each storyline's own
 # peak as a point. Rainfall is identical across land covers because they share one
-# forcing, so one box per panel rather than three: this asks only how far outside the
-# observed record the forcing sits.
+# forcing. This asks only how far outside the observed record the rainfall forcing sits.
 
 # %%
-# One box per panel (the shared forcing), one point per storyline.
+# One box per panel (the shared forcing), one point per storyline. The storyline values
+# come from the section 6 table rather than being re-aggregated here, so figure and
+# table cannot disagree.
+basin_rainfall = metrics_subcatchment["max_1day_rainfall_mm_per_day"]
 rainfall_boxes, rainfall_points = {}, {}
-for index, basin in enumerate(subcatchment_names):
+for basin in subcatchment_names:
     annual_max = metrics.annual_maximum(
-        historical_basins[baseline_id]["precip"].isel(subcatchment=index))
+        historical_basins[baseline_id]["precip"].sel(subcatchment=basin))
     rainfall_boxes[basin] = {"1980-2014": annual_max.values}
     rainfall_points[basin] = {
-        storyline["label"]: {"1980-2014": float(metrics.max_1day(
-            metrics.subcatchment_mean(
-                catchments[storyline["id"]][baseline_id]["precip"],
-                basin_weights).isel(subcatchment=index), narrow))}
+        storyline["label"]: {"1980-2014": float(basin_rainfall[
+            (storyline["label"], basin, labels[baseline_id])])}
         for storyline in storylines
     }
 
 fig_historical_rainfall = plotting.plot_subcatchment_historical_grid(
     rainfall_boxes, rainfall_points,
+    colors=cfg["plotting"]["category_colours"],
     save_path=figdir / "04_historical_rainfall_subcatchments.png",
     title="Storyline rainfall vs the 1980-2014 record, by sub-basin",
     ylabel="max 1-day rainfall (mm/day)",
@@ -910,7 +1008,7 @@ fig_historical_rainfall = plotting.plot_subcatchment_historical_grid(
 # %% [markdown]
 # ### 10b. Runoff, by sub-basin
 #
-# The comparison the project is for. Each land cover brings its own 35-year
+# Each land cover brings its own 35-year
 # distribution, so the figure carries two readings at once:
 #
 # - Box against box within a panel: does restoration shift the climatology of annual
@@ -918,16 +1016,14 @@ fig_historical_rainfall = plotting.plot_subcatchment_historical_grid(
 # - Point against its own box: how far outside its own 35-year record does each event
 #   sit, under that cover?
 #
-# Each storyline point sits on its own land cover's box, so the comparison is never
-# across land covers by accident.
 
 # %%
 # Three boxes per panel (one per land cover), one point per storyline per box.
 runoff_boxes, runoff_points = {}, {}
-for index, basin in enumerate(subcatchment_names):
+for basin in subcatchment_names:
     runoff_boxes[basin] = {
         labels[sid]: metrics.annual_maximum(
-            historical_basins[sid]["runoff"].isel(subcatchment=index)).values
+            historical_basins[sid]["runoff"].sel(subcatchment=basin)).values
         for sid in labels
     }
     runoff_points[basin] = {
@@ -940,15 +1036,55 @@ for index, basin in enumerate(subcatchment_names):
 
 fig_historical_runoff = plotting.plot_subcatchment_historical_grid(
     runoff_boxes, runoff_points,
+    colors=cfg["plotting"]["category_colours"],
     save_path=figdir / "04b_historical_runoff_subcatchments.png",
     title="Storyline runoff vs the 1980-2014 record, by sub-basin",
     ylabel="max 1-day runoff (mm/day)",
 )
 
 # %% [markdown]
-# ### 10c. The same two comparisons over the whole catchment
+# ### 10c. How unprecedented, per sub-basin
 #
-# The sub-basin panels show where; this shows how much, at the scale a summary quotes.
+# The counts behind the boxes above: how many of the 35 years reach each storyline's
+# value in each basin. Section 10d does the same at catchment scale, and section 11
+# uses this table for the per-basin findings.
+
+# %%
+# Built from the annual-maximum sets the two figures above already drew, so a count
+# cannot disagree with the box a reader compares it to.
+rows = []
+for basin in subcatchment_names:
+    historical_rain_basin = rainfall_boxes[basin]["1980-2014"]
+    for storyline in storylines:
+        storyline_rain = float(basin_rainfall[
+            (storyline["label"], basin, labels[baseline_id])])
+        for sid in labels:
+            historical_runoff_basin = runoff_boxes[basin][labels[sid]]
+            storyline_runoff = float(peak_by_basin[
+                (storyline["label"], basin, labels[sid])])
+            rows.append({
+                "storyline": storyline["label"],
+                "subcatchment": basin,
+                "scenario": labels[sid],
+                "storyline_rainfall_mm_per_day": round(storyline_rain, 2),
+                "rainfall_years_exceeding": int(
+                    (historical_rain_basin >= storyline_rain).sum()),
+                "storyline_runoff_mm_per_day": round(storyline_runoff, 2),
+                "runoff_years_exceeding": int(
+                    (historical_runoff_basin >= storyline_runoff).sum()),
+                "historical_n_years": int(len(historical_runoff_basin)),
+            })
+
+historical_comparison_basins = pd.DataFrame(rows)
+historical_comparison_basins.to_csv(
+    tabdir / "storyline_vs_historical_subcatchment.csv", index=False)
+print(f"{len(historical_comparison_basins)} rows = {len(storylines)} storylines x "
+      f"{len(subcatchment_names)} sub-basins x {len(labels)} land covers")
+historical_comparison_basins.head(12)
+
+# %% [markdown]
+# ### 10d. The same two comparisons over the whole catchment
+#
 
 # %%
 # Union-scale versions of both panels, in one two-panel figure via the same grid
@@ -970,6 +1106,7 @@ union_points = {
 
 fig_historical_union = plotting.plot_subcatchment_historical_grid(
     union_boxes, union_points, ncol=2,
+    colors=cfg["plotting"]["category_colours"],
     save_path=figdir / "04c_historical_union.png",
     title="Storylines vs the 1980-2014 record, whole catchment",
     ylabel="max 1-day value (mm/day)",
@@ -1004,15 +1141,9 @@ historical_comparison
 # %% [markdown]
 # ## 11. What these runs show
 #
-# Numbers below are recomputed from the results above on every run, so this section
-# cannot drift out of date with the figures. Three questions, in the order the project
-# asks them.
-#
-# 1. Are the storyline events unprecedented? That is what justifies the framing, and it
-#    is not guaranteed: the catalogue selected on discharge at a river cell, which is
-#    not the quantity measured here.
+# 1. Are the storyline events unprecedented?
 # 2. Does restoration reduce the flood response, by how much, and everywhere?
-# 3. Does the benefit hold at the extreme end, or fade exactly when it matters?
+# 3. Does the benefit hold at the extreme end?
 
 # %%
 # One row per storyline, at the whole-catchment scale and the narrow window.
@@ -1077,13 +1208,96 @@ print("    A positive rho means the benefit SHRINKS as the event grows, since "
 findings.T
 
 # %% [markdown]
+# ### 11b. The same three questions per sub-basin
+#
+# The catchment table above is what a summary quotes. It also hides the spread: an
+# event can be unprecedented in three basins and ordinary in the other six.
+#
+# One row per (storyline, sub-basin). Sources are the tables already built.
+
+# %%
+# Per-basin findings, for the fully restored cover, at the narrow window.
+rows = []
+for storyline in storylines:
+    label = storyline["label"]
+    for basin in subcatchment_names:
+        restored_change = comparison_subcatchment[
+            (comparison_subcatchment["storyline"] == label)
+            & (comparison_subcatchment["subcatchment"] == basin)
+            & (comparison_subcatchment["scenario"] == labels["restored"])
+        ].iloc[0]
+        exceeding = historical_comparison_basins[
+            (historical_comparison_basins["storyline"] == label)
+            & (historical_comparison_basins["subcatchment"] == basin)
+            & (historical_comparison_basins["scenario"] == labels[baseline_id])
+        ].iloc[0]
+        rows.append({
+            "storyline": label,
+            "subcatchment": basin,
+            "return period (yrs)": storyline.get("return_period_years"),
+            "peak rainfall (mm/day)": round(float(
+                basin_rainfall[(label, basin, labels[baseline_id])]), 1),
+            "baseline peak runoff (mm/day)": round(
+                float(restored_change["baseline_mm_per_day"]), 1),
+            "restored change (mm/day)": round(
+                float(restored_change["absolute_mm_per_day"]), 1),
+            "restored change (%)": round(float(restored_change["percent"]), 1),
+            "historical years reaching this rainfall":
+                int(exceeding["rainfall_years_exceeding"]),
+            "historical years reaching this runoff":
+                int(exceeding["runoff_years_exceeding"]),
+        })
+
+findings_subcatchment = pd.DataFrame(rows).set_index(["storyline", "subcatchment"])
+findings_subcatchment.to_csv(tabdir / "headline_findings_subcatchment.csv")
+
+# Question 1, per basin: where is the event outside the observed record?
+outside_record = findings_subcatchment["historical years reaching this runoff"].eq(0)
+basins_never_reached = (outside_record.groupby("subcatchment").sum()
+                        .reindex(subcatchment_names))
+print(f"Q1  {int(outside_record.sum())} of {len(findings_subcatchment)} "
+      f"(event, sub-basin) pairs exceed every historical year on baseline runoff.")
+print("    per sub-basin, out of "
+      f"{len(storylines)} events: "
+      + ", ".join(f"{basin} {int(count)}"
+                  for basin, count in basins_never_reached.items()))
+
+# Question 2, per basin: how universal is the reduction, and how big?
+basin_reductions = (findings_subcatchment["restored change (%)"] < 0)
+print(f"Q2  Restoration lowers peak 1-day runoff in {int(basin_reductions.sum())} of "
+      f"{len(findings_subcatchment)} (event, sub-basin) pairs.")
+by_basin_range = findings_subcatchment.groupby("subcatchment")["restored change (%)"]
+print("    reduction range per sub-basin (%):")
+print(by_basin_range.agg(["min", "median", "max"]).reindex(subcatchment_names)
+      .round(1).to_string())
+
+# Question 3, per basin: does the benefit attenuate as that basin's event grows?
+rows = []
+for basin in subcatchment_names:
+    basin_rows = findings_subcatchment.xs(basin, level="subcatchment")
+    correlation, p_value = spearmanr(basin_rows["baseline peak runoff (mm/day)"],
+                                     basin_rows["restored change (%)"])
+    rows.append({"subcatchment": basin,
+                 "spearman_rho": round(float(correlation), 3),
+                 "p_value": round(float(p_value), 3),
+                 "n_events": len(basin_rows)})
+basin_magnitude_correlation = pd.DataFrame(rows)
+shrinking = (basin_magnitude_correlation["spearman_rho"] > 0).sum()
+significant = (basin_magnitude_correlation["p_value"] < 0.05).sum()
+print(f"Q3  Benefit against event magnitude, within each sub-basin: rho > 0 (benefit "
+      f"shrinking) in {shrinking} of {len(basin_magnitude_correlation)} basins, "
+      f"rho from {basin_magnitude_correlation['spearman_rho'].min():+.2f} to "
+      f"{basin_magnitude_correlation['spearman_rho'].max():+.2f}, "
+      f"{significant} reaching p < 0.05 on n = {len(storylines)} events.")
+print("    Seven events per basin. Read the direction, not the significance.")
+findings_subcatchment.head(12)
+
+# %% [markdown]
 # ## 12. Appendix: what is driving the runoff reduction
 #
-# Sections 7 and 8 establish that restoration lowers the flood peak. The route matters,
-# because it decides how far the result carries to another catchment.
+# Sections 7 and 8 establish that restoration lowers the flood peak. Here we try to determine the route through which restoration reduces runoff
 #
-# Rain that does not run off goes somewhere. Three candidate routes, each with its own
-# signature in the delivered fields:
+# Rain that does not run off goes somewhere. Three candidate routes:
 #
 # | route | what it would mean | what it predicts here |
 # |---|---|---|
@@ -1091,16 +1305,12 @@ findings.T
 # | more evaporation | the canopy intercepts and returns water to the air | a large positive ET change, comparable to the runoff change |
 # | faster infiltration | the same rain enters the soil more quickly | infiltration-excess runoff falls, soil water gained rises, ET barely moves |
 #
-# All three are separable with what is on disk. Storage capacity is set by the soil
-# ancillaries, comparable directly. Evaporation is `et`. And JULES splits surface runoff
+# Storage capacity is set by the soil ancillaries, comparable directly. Evaporation is `et`. And JULES splits surface runoff
 # by generation mechanism: `sat_excess_runoff` is the part generated because the soil is
 # already full (Dunne), so the remainder of `surf_runoff` is the part generated because
 # rain arrived faster than it could soak in (Hortonian, infiltration-excess). Only the
 # third route moves that remainder.
 #
-# A useful discriminator: faster infiltration predicts LESS runoff during the intense
-# hours but slightly MORE saturation-excess afterwards, because more water got into a
-# soil that ends up wetter. Greater storage capacity predicts the opposite.
 #
 # Everything below is over the union of sub-basins, over the event window.
 
@@ -1207,56 +1417,206 @@ print(f"  surface runoff accounts for a median {surface_share.median():.0f}% of 
       f"total runoff change")
 
 # %% [markdown]
-# ### 12b. Does the benefit hold at the extreme end?
+# ## 13. Does the benefit hold at the extreme end?
 #
-# Return periods span 143 to 2679 years and baseline peak runoff a wide range, so the
-# percentage reduction can be plotted against event magnitude. A catalogue can answer
-# this; a single event cannot.
+# The NBS stress test. Return periods span 143 to 2679 years and peak runoff a wide
+# range, so the percentage reduction can be plotted against event magnitude.
 #
 # A fixed fraction would mean restoration is as useful in the worst event as in a
 # moderate one. A reduction shrinking as events grow would mean the soil saturates and
-# the infiltration advantage runs out exactly when it is needed most, which would
-# matter a great deal for how the result is used.
+# the infiltration advantage runs out where it is needed most.
 #
-# Seven points is a small sample. Report direction and significance together, and do
-# not round either into a claim the sample cannot carry.
+# One point per (storyline, sub-basin, restoration cover) against five measures of
+# magnitude, because "how big was the event" has no single answer: a storm can be
+# extreme over the catchment and ordinary over one basin, and the catalogue ranks
+# events on a quantity we do not model.
+#
+# | x-axis | scale | what it asks |
+# |---|---|---|
+# | catchment peak runoff | event | does the benefit fade in the biggest floods? |
+# | catchment peak rainfall | event | does it fade under the heaviest forcing? |
+# | sub-basin peak runoff | basin | does it fade where the flood is worst? |
+# | sub-basin peak rainfall | basin | does it fade where the rain is heaviest? |
+# | catalogue return period | event | does it fade in the rarest events? |
+#
+# Colour is the sub-basin, shape is the land cover. Read the vertical stripes
+# literally: on the three event-scale x-axes every sub-basin of one event shares an x,
+# so the spread within a stripe is spatial, not a magnitude effect, and the colours say
+# which basins sit at the top and bottom of it.
+#
+# Seven events is a small sample, and the sub-basins of one event are not independent
+# of each other. Correlations below are reported at both levels for that reason.
 
 # %%
-# Percentage change against baseline peak runoff, one point per storyline per cover.
-magnitude_series = {}
+# The point set, assembled by joining tables already built above, so no number here is
+# computed a second way. Rainfall is taken from the baseline rows: the three land
+# covers share one forcing, so a rainfall column per cover would be the same number
+# three times.
+basin_rainfall_column = (basin_rainfall.xs(labels[baseline_id], level="scenario")
+                         .rename("basin_peak_rainfall_mm_per_day")
+                         .reset_index())
+union_context = (findings[["return period (yrs)", "peak rainfall (mm/day)",
+                           "baseline peak runoff (mm/day)"]]
+                 .rename(columns={
+                     "return period (yrs)": "return_period_years",
+                     "peak rainfall (mm/day)": "union_peak_rainfall_mm_per_day",
+                     "baseline peak runoff (mm/day)": "union_peak_runoff_mm_per_day"})
+                 .rename_axis("storyline").reset_index())
+
+benefit_points = (comparison_subcatchment
+                  .rename(columns={
+                      "baseline_mm_per_day": "basin_peak_runoff_mm_per_day"})
+                  .merge(basin_rainfall_column, on=["storyline", "subcatchment"])
+                  .merge(union_context, on="storyline"))
+benefit_points.to_csv(tabdir / "benefit_vs_magnitude_points.csv", index=False)
+print(f"{len(benefit_points)} points = {len(storylines)} storylines x "
+      f"{len(subcatchment_names)} sub-basins x {len(labels) - 1} restoration covers")
+
+# %%
+# One figure per measure of magnitude, each carrying two categories at once: colour
+# says WHICH SUB-BASIN a point is, shape says WHICH LAND COVER. The event is readable
+# off the x-axis on the event-scale measures and from the CSV otherwise, so it is
+# deliberately not encoded a third time. Alpha because 126 points sit on nine x
+# positions on those measures and overlap heavily.
+X_MEASURES = [
+    ("union_peak_runoff", "union_peak_runoff_mm_per_day",
+     "Whole-catchment baseline peak 1-day runoff (mm/day)"),
+    ("union_peak_rainfall", "union_peak_rainfall_mm_per_day",
+     "Whole-catchment peak 1-day rainfall (mm/day)"),
+    ("basin_peak_runoff", "basin_peak_runoff_mm_per_day",
+     "Sub-basin baseline peak 1-day runoff (mm/day)"),
+    ("basin_peak_rainfall", "basin_peak_rainfall_mm_per_day",
+     "Sub-basin peak 1-day rainfall (mm/day)"),
+    ("return_period", "return_period_years",
+     "Catalogue return period (years)"),
+]
+# Stamped on the return-period figure, which is the one a reader is most likely to
+# over-read. It is the standing caveat on the catalogue, not a property of these runs.
+RETURN_PERIOD_CAVEAT = ("Return period is a GloFAS DISCHARGE return period at one "
+                        "river cell, not a return period of the runoff plotted here")
+
+# Category order fixed here rather than taken from the data: sub-basins keep the
+# elevation order used by every grid, land covers the config order, so a colour and a
+# shape mean the same thing on all five figures.
+restoration_labels = [labels[sid] for sid in labels if sid != baseline_id]
+
+benefit_figures = {}
+for slug, column, xlabel in X_MEASURES:
+    benefit_figures[slug] = plotting.plot_two_factor_scatter(
+        benefit_points, x_column=column, y_column="percent",
+        colour_column="subcatchment", marker_column="scenario",
+        colour_order=subcatchment_names, marker_order=restoration_labels,
+        colour_title="Sub-basin", marker_title="Land cover",
+        colors=cfg["plotting"]["subcatchment_colours"],
+        markers=cfg["plotting"]["series_markers"],
+        alpha=0.85,
+        caveat=RETURN_PERIOD_CAVEAT if slug == "return_period" else None,
+        save_path=figdir / f"13_benefit_vs_{slug}.png",
+        title="Restoration benefit against event magnitude, by sub-basin",
+        xlabel=xlabel,
+        ylabel="change in max 1-day runoff vs degraded (%)",
+    )
+
+# The same question at catchment scale, where both axes are the whole catchment. Kept
+# because the headline numbers in section 11 are catchment-scale, and this is the
+# figure they belong to. Seven points per cover, labelled by event.
+union_magnitude_series = {}
 for sid in labels:
     if sid == baseline_id:
         continue
     subset = comparison_union[comparison_union["scenario"] == labels[sid]]
-    magnitude_series[labels[sid]] = (subset["baseline_mm_per_day"].values,
-                                     subset["percent"].values)
+    union_magnitude_series[labels[sid]] = (subset["baseline_mm_per_day"].values,
+                                           subset["percent"].values)
 
-fig_magnitude = plotting.plot_change_scatter(
-    magnitude_series,
-    save_path=figdir / "12_reduction_vs_magnitude.png",
-    title="Does the restoration benefit hold as events grow?",
-    xlabel="baseline peak 1-day runoff (mm/day)",
-    ylabel="change vs degraded (%)",
+benefit_figures["union_catchment"] = plotting.plot_change_scatter(
+    union_magnitude_series, colors=scenario_colour, markers=scenario_marker,
+    save_path=figdir / "13_benefit_vs_union_catchment.png",
+    title="Restoration benefit against event magnitude, whole catchment",
+    xlabel="Whole-catchment baseline peak 1-day runoff (mm/day)",
+    ylabel="change in max 1-day runoff vs degraded (%)",
     annotate=[s["label"].split(":")[0] for s in storylines],
 )
-
-print("Reduction against event magnitude, whole catchment:")
-print(comparison_union.pivot(index="storyline", columns="scenario",
-                             values="percent").round(1).to_string())
-
-# %% [markdown]
-# ## 13. (bonus) interactive exploration
-# hvplot is a convenience for poking at things in the notebook. Guarded, so the
-# headless script never depends on it.
+print(f"wrote {len(benefit_figures)} benefit-vs-magnitude figures to {figdir}")
 
 # %%
-if INTERACTIVE:
-    try:
-        import hvplot.xarray  # noqa: F401
-        display(catchment[storylines[0]["id"]][baseline_id]["runoff"].hvplot(
-            x="days_from_t0", title=f"Catchment runoff ({storylines[0]['label']})"))
-    except Exception as exc:
-        print("hvplot preview skipped:", exc)
+# Rank correlations at TWO levels, because the 126 points are not independent: the nine
+# sub-basins of one event share its weather. The point level uses every sub-basin; the
+# event level uses the seven catchment-scale points, which is the honest sample size.
+# Spearman, not Pearson: the question is whether the ordering holds, not whether the
+# relationship is a straight line.
+# The catchment-scale point set: one row per (storyline, cover), the same numbers the
+# last figure above plots.
+benefit_union = comparison_union.merge(union_context, on="storyline")
+
+rows = []
+for slug, column, xlabel in X_MEASURES:
+    for sid in labels:
+        if sid == baseline_id:
+            continue
+        subset = benefit_points[benefit_points["scenario"] == labels[sid]]
+        correlation, p_value = spearmanr(subset[column], subset["percent"])
+        rows.append({"x_measure": slug, "scenario": labels[sid], "level": "sub-basin",
+                     "spearman_rho": round(float(correlation), 3),
+                     "p_value": round(float(p_value), 3), "n": len(subset)})
+        # An event-level counterpart exists only where x is itself an event-scale
+        # quantity. A sub-basin x has nine values per event, so there is nothing to
+        # correlate seven catchment-scale changes against.
+        if not column.startswith("basin"):
+            per_event = benefit_union[benefit_union["scenario"] == labels[sid]]
+            correlation, p_value = spearmanr(per_event[column], per_event["percent"])
+            rows.append({"x_measure": slug, "scenario": labels[sid], "level": "event",
+                         "spearman_rho": round(float(correlation), 3),
+                         "p_value": round(float(p_value), 3), "n": len(per_event)})
+
+benefit_correlations = pd.DataFrame(rows)
+benefit_correlations.to_csv(tabdir / "benefit_vs_magnitude_correlations.csv",
+                            index=False)
+print("Benefit against magnitude, Spearman rho (positive = benefit shrinks as the "
+      "event grows):")
+print(benefit_correlations.to_string(index=False))
+
+# %%
+# Shape of the response, qualitatively. Mean percentage change in the bottom and top
+# third of each magnitude measure: a near-equal pair reads as flat, a steady drift as
+# linear, a step as threshold-like. Printed rather than asserted, because seven events
+# cannot support fitting a functional form.
+rows = []
+for slug, column, xlabel in X_MEASURES:
+    for sid in labels:
+        if sid == baseline_id:
+            continue
+        subset = benefit_points[benefit_points["scenario"] == labels[sid]]
+        low_cut, high_cut = subset[column].quantile([1 / 3, 2 / 3])
+        rows.append({
+            "x_measure": slug,
+            "scenario": labels[sid],
+            "bottom third (%)": round(
+                float(subset[subset[column] <= low_cut]["percent"].mean()), 1),
+            "top third (%)": round(
+                float(subset[subset[column] >= high_cut]["percent"].mean()), 1),
+        })
+
+benefit_terciles = pd.DataFrame(rows)
+print("Mean change in the bottom and top third of each magnitude measure:")
+print(benefit_terciles.to_string(index=False))
+
+# Does the benefit survive the events that have no historical precedent at all? Split
+# on the catchment-scale exceedance count from section 10d, under the baseline cover.
+unprecedented = set(historical_comparison[
+    (historical_comparison["scenario"] == labels[baseline_id])
+    & (historical_comparison["runoff_years_exceeding"] == 0)
+]["storyline"])
+is_unprecedented = benefit_points["storyline"].isin(unprecedented)
+print(f"\nEvents with no historical year reaching their catchment runoff: "
+      f"{len(unprecedented)} of {len(storylines)}.")
+if unprecedented and len(unprecedented) < len(storylines):
+    print("mean change vs degraded (%), unprecedented events against the rest:")
+    print(benefit_points.assign(unprecedented=is_unprecedented)
+          .groupby(["scenario", "unprecedented"])["percent"].mean()
+          .round(1).to_string())
+else:
+    print("all or none of the events are unprecedented, so there is nothing to split "
+          "on at catchment scale.")
 
 # %%
 # Release the dask workers, then report where the artefacts landed. Figures and tables

@@ -1,0 +1,8 @@
+storyline,subcatchment,return period (yrs),peak rainfall (mm/day),baseline peak runoff (mm/day),restored change (mm/day),restored change (%),historical years reaching this rainfall,historical years reaching this runoff
+A: most intense (2679 yr),SB6,2679,154.4,92.6,-21.5,-23.2,0,0
+B: upstream-driven (317 yr),SB6,317,84.9,36.5,-15.5,-42.5,0,0
+C: upstream-driven (160 yr),SB6,160,109.5,56.9,-18.4,-32.3,0,0
+D: downstream-driven (420 yr),SB6,420,113.8,58.1,-14.2,-24.4,0,0
+E: downstream-driven (168 yr),SB6,168,62.2,27.0,-5.0,-18.3,8,3
+F: double peak (207 yr),SB6,207,69.4,30.3,-5.9,-19.6,2,2
+G: double peak (143 yr),SB6,143,56.4,28.2,-6.6,-23.6,10,2

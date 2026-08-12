@@ -1,0 +1,22 @@
+storyline,subcatchment,scenario,max_1day_runoff_mm_per_day,max_1day_rainfall_mm_per_day,event_total_runoff_mm,antecedent_soil_moisture_mm
+A: most intense (2679 yr),SB6,Current (degraded),92.643,154.421,277.22,610.566
+A: most intense (2679 yr),SB6,Fully restored,71.163,154.421,226.222,604.305
+A: most intense (2679 yr),SB6,"Restored, multi-use",71.748,154.421,227.532,603.713
+B: upstream-driven (317 yr),SB6,Current (degraded),36.532,84.889,120.236,349.439
+B: upstream-driven (317 yr),SB6,Fully restored,21.022,84.889,76.585,305.471
+B: upstream-driven (317 yr),SB6,"Restored, multi-use",21.161,84.889,77.12,305.804
+C: upstream-driven (160 yr),SB6,Current (degraded),56.922,109.505,126.163,602.575
+C: upstream-driven (160 yr),SB6,Fully restored,38.521,109.505,98.724,596.053
+C: upstream-driven (160 yr),SB6,"Restored, multi-use",38.818,109.505,99.285,596.921
+D: downstream-driven (420 yr),SB6,Current (degraded),58.135,113.803,194.613,595.926
+D: downstream-driven (420 yr),SB6,Fully restored,43.949,113.803,162.462,583.156
+D: downstream-driven (420 yr),SB6,"Restored, multi-use",44.414,113.803,163.667,584.863
+E: downstream-driven (168 yr),SB6,Current (degraded),27.034,62.206,195.899,570.088
+E: downstream-driven (168 yr),SB6,Fully restored,22.074,62.206,157.332,554.998
+E: downstream-driven (168 yr),SB6,"Restored, multi-use",22.424,62.206,158.631,555.556
+F: double peak (207 yr),SB6,Current (degraded),30.349,69.395,156.28,532.806
+F: double peak (207 yr),SB6,Fully restored,24.414,69.395,120.849,516.166
+F: double peak (207 yr),SB6,"Restored, multi-use",24.802,69.395,121.875,516.626
+G: double peak (143 yr),SB6,Current (degraded),28.175,56.351,239.918,673.927
+G: double peak (143 yr),SB6,Fully restored,21.539,56.351,202.163,673.641
+G: double peak (143 yr),SB6,"Restored, multi-use",21.559,56.351,202.833,674.462

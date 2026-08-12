@@ -152,7 +152,11 @@ authentication, and the pinned `rasterio` reads them over `/vsicurl/`. Re-run on
 
 - `config.yaml`: single source of truth. Paths, scenarios, storylines and their run
   files, windows, variables, unit conventions, boundary layers and clip rules, map line
-  styling.
+  styling, series colours and figure resolution.
+  `boundaries.subcatchment_selection` chooses which sub-basins the per-basin figures
+  and tables report: `all`, or a list such as `[SB4, SB6, SB9]`. It never moves a
+  whole-catchment number, since the union is aggregated from the dissolved catchment
+  polygon rather than from the selected rows.
 - `src/`: `io.py` (load, units, boundaries, clipping, elevation), `events.py`
   (event-relative time), `metrics.py` (metrics and spatial aggregation), `plotting.py`
   (figures).
@@ -161,13 +165,29 @@ authentication, and the pinned `rasterio` reads them over `/vsicurl/`. Re-run on
   sub-basin weighting.
 - `scripts/fetch_elevation.py`: Copernicus DEM to GeoTIFF. One-time, needs network.
 - `scripts/export_land_cover.py`: geodatabase rasters to GeoTIFF. One-time, needs an
-  external GDAL (above).
+  external GDAL >= 3.7 with raster support in the OpenFileGDB driver. It writes two sets:
+  `land_cover_<scenario>.tif`, cropped to Madagascar at 0.01 degrees, for figure 09, and
+  `land_cover_<scenario>_regional.tif`, the whole source region (11-51.5 E, 35-4 S) at
+  0.02 degrees, for figure 09b. Conda-forge is the reliable way to get a suitable GDAL:
+
+  ```bash
+  micromamba create -p /tmp/gdalenv -c conda-forge "gdal>=3.9"
+  PATH=/tmp/gdalenv/bin:$PATH uv run python scripts/export_land_cover.py
+  ```
+
+  Homebrew works too where bottles exist; on macOS versions Homebrew no longer bottles
+  it tries to build GDAL and its dependencies from source, which is slow and fragile.
 - `scripts/subset_to_hub.py`: crops a full-domain run to the catchment. Dormant, since
   the delivery already arrives cropped.
-- `notebooks/`: `02_Seven_Events.ipynb` and `01_morondava_pilot.ipynb`, each paired with
-  a percent-format `.py` for headless runs.
+- `scripts/make_single_basin_notebook.py`: derives `notebooks/03_Seven_Events_SB6` from
+  notebook 02, changing only the sub-basin selection and the output directory. Notebook
+  03 is generated, so edit notebook 02 and re-run this rather than editing 03.
+  `--basin SB4` makes the same notebook for another sub-basin.
+- `notebooks/`: `02_Seven_Events.ipynb`, its SB6-only derivative
+  `03_Seven_Events_SB6.ipynb`, and `01_morondava_pilot.ipynb`, each paired with a
+  percent-format `.py` for headless runs.
 - `outputs/figures`, `outputs/tables`: rewritten on every run. 37 figures and 7 tables
-  from notebook 01; 44 figures and 9 tables from notebook 02 under `seven_events/`.
+  from notebook 01; 78 figures and 13 tables from notebook 02 under `seven_events/`.
 - `data_notes.md`: running log of data quirks and provenance.
 
 
@@ -204,6 +224,7 @@ Caveats in `data_notes.md`, "Results: the seven events".
 |---|---|
 | `00_thematic_elevation` | elevation, sub-basins and boundaries. Where the SB codes are on the ground, and the line convention for every other map |
 | `01_event_timeseries_event_*` | catchment rainfall, runoff, soil moisture, ET against days from t0, one per event |
+| `01b_event_timeseries_<variable>_event_*` | the same four variables split by sub-basin, nine panels, one figure per variable per event |
 | `02_subcatchment_max1day_grid` | the headline: peak runoff by event and sub-basin, bars per land cover |
 | `02b_union_max1day_bars` | the same at catchment scale |
 | `02c_change_vs_elevation` | percentage change against sub-basin mean elevation |
@@ -211,11 +232,14 @@ Caveats in `data_notes.md`, "Results: the seven events".
 | `04*_historical_*` | the events against the 1980-2014 record, by sub-basin and whole catchment |
 | `05_pft_*`, `05b_pft_change_*` | the model's own land-cover fractions, 13 surface types |
 | `09_land_cover_by_scenario` | source land cover per scenario over the modelled domain |
-| `12_reduction_vs_magnitude` | does the benefit hold as events grow |
+| `09b_land_cover_regional` | the same three land covers over southern and eastern Africa plus Madagascar |
+| `13_benefit_vs_*` | does the benefit hold as events grow, against five measures of magnitude plus the catchment-scale view. Colour is the sub-basin, shape the land cover |
 
 `outputs/tables/seven_events/` carries the same results as CSV: `headline_findings.csv`
-is the summary, `metrics_subcatchment.csv` and `comparison_subcatchment.csv` the
-per-sub-basin detail, `mechanism_runoff_split.csv` the infiltration-excess evidence.
+is the summary and `headline_findings_subcatchment.csv` its per-sub-basin counterpart,
+`metrics_subcatchment.csv` and `comparison_subcatchment.csv` the per-sub-basin detail,
+`benefit_vs_magnitude_points.csv` the section 13 point set with its correlations
+alongside, `mechanism_runoff_split.csv` the infiltration-excess evidence.
 
 `outputs/figures/` and `outputs/tables/` (no subdirectory) hold notebook 01's artefacts,
 including `dump_decomposition.csv`, the only place the land-cover effect is separated

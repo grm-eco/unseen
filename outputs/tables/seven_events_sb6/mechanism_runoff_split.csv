@@ -1,0 +1,22 @@
+storyline,scenario,surface_runoff_mm,saturation_excess_mm,infiltration_excess_mm,subsurface_runoff_mm,soil_water_day_start_mm,soil_water_day_end_mm,soil_water_gained_mm,et_mm
+A: most intense (2679 yr),Current (degraded),169.09,53.24,115.85,31.15,642.59,719.41,76.82,124.33
+A: most intense (2679 yr),Fully restored,138.52,58.03,80.49,30.73,632.66,725.83,93.17,127.55
+A: most intense (2679 yr),"Restored, multi-use",140.1,58.12,81.98,30.86,634.13,725.75,91.61,127.26
+B: upstream-driven (317 yr),Current (degraded),64.21,26.49,37.72,8.9,390.82,533.22,142.4,112.51
+B: upstream-driven (317 yr),Fully restored,45.71,25.78,19.93,7.45,359.19,523.39,164.2,109.47
+B: upstream-driven (317 yr),"Restored, multi-use",46.12,25.87,20.25,7.5,360.85,524.16,163.31,109.8
+C: upstream-driven (160 yr),Current (degraded),69.86,34.26,35.6,21.93,660.32,683.71,23.39,125.38
+C: upstream-driven (160 yr),Fully restored,58.69,34.36,24.33,19.25,651.15,680.69,29.55,130.01
+C: upstream-driven (160 yr),"Restored, multi-use",59.09,34.47,24.62,19.44,652.27,681.48,29.21,129.56
+D: downstream-driven (420 yr),Current (degraded),156.48,56.17,100.32,26.83,632.52,741.21,108.69,118.17
+D: downstream-driven (420 yr),Fully restored,134.42,57.43,76.99,24.67,620.66,745.02,124.36,121.01
+D: downstream-driven (420 yr),"Restored, multi-use",136.16,57.55,78.61,24.84,621.89,744.84,122.95,120.73
+E: downstream-driven (168 yr),Current (degraded),189.37,85.52,103.85,27.64,535.04,766.63,231.59,105.38
+E: downstream-driven (168 yr),Fully restored,162.2,85.48,76.72,24.78,514.7,769.14,254.44,106.08
+E: downstream-driven (168 yr),"Restored, multi-use",163.83,85.62,78.21,24.97,516.56,769.33,252.77,105.95
+F: double peak (207 yr),Current (degraded),135.93,56.93,79.0,19.0,525.39,724.22,198.83,103.51
+F: double peak (207 yr),Fully restored,113.59,56.33,57.26,16.41,506.33,727.09,220.76,104.69
+F: double peak (207 yr),"Restored, multi-use",114.95,56.52,58.43,16.55,506.66,727.3,220.64,104.63
+G: double peak (143 yr),Current (degraded),133.61,85.04,48.57,42.03,666.69,784.92,118.23,111.12
+G: double peak (143 yr),Fully restored,114.92,86.59,28.33,39.45,663.42,785.41,121.99,113.89
+G: double peak (143 yr),"Restored, multi-use",115.58,86.87,28.72,39.73,664.2,786.31,122.11,113.61

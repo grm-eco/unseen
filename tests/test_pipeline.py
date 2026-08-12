@@ -684,8 +684,8 @@ def test_land_cover_legend_covers_the_union_across_panels(morondava_boundaries,
     # Classes first, in code order, then the boundary lines. The figure is read
     # standalone, so the outlines have to be identifiable from it alone.
     assert labels[:3] == ["Grassland", "Tree cover", "Bare areas"]
-    assert "Catchment (analysis unit)" in labels[3:]
-    assert "Morondava district (ADM2)" in labels[3:]
+    assert "Catchment, the analysis unit" in labels[3:]
+    assert "Morondava district" in labels[3:]
 
 
 def test_land_cover_carries_no_model_data(morondava_boundaries,
@@ -735,7 +735,7 @@ def test_add_boundaries_draws_every_layer_in_order(morondava_boundaries):
     handles = plotting._add_boundaries(ax, morondava_boundaries, coastline=False)
 
     assert [h.get_label() for h in handles] == [
-        "Morondava district (ADM2)", "Sub-basins", "Catchment (analysis unit)"
+        "Morondava district", "Sub-basins", "Catchment, the analysis unit"
     ], "draw order must put the catchment last"
     assert len(ax.collections) == 3, "expected one geometry collection per layer"
 
@@ -747,11 +747,11 @@ def test_catchment_line_is_heavier_than_the_subcatchment_lines(morondava_boundar
     handles = plotting._add_boundaries(ax, morondava_boundaries, coastline=False)
     by_label = {h.get_label(): h for h in handles}
 
-    assert (by_label["Catchment (analysis unit)"].get_linewidth()
+    assert (by_label["Catchment, the analysis unit"].get_linewidth()
             > by_label["Sub-basins"].get_linewidth())
     # And the config's weights, not just the defaults, must survive the round trip.
     cfg = load_config()
-    assert (by_label["Catchment (analysis unit)"].get_linewidth()
+    assert (by_label["Catchment, the analysis unit"].get_linewidth()
             == pytest.approx(cfg["map_layers"]["catchment"]["linewidth"]))
 
 
@@ -763,7 +763,7 @@ def test_add_boundaries_honours_config_styling(morondava_boundaries):
         ax, morondava_boundaries, {"catchment": {"colour": "#FF0000"}},
         coastline=False)
     catchment = next(h for h in handles
-                     if h.get_label() == "Catchment (analysis unit)")
+                     if h.get_label() == "Catchment, the analysis unit")
     assert catchment.get_color() == "#FF0000"
     # Overriding one key must not wipe the rest of that layer's style.
     assert catchment.get_linewidth() > 0
@@ -775,7 +775,7 @@ def test_add_boundaries_tolerates_a_missing_layer(morondava_boundaries):
     _, ax = _blank_map_axes()
     only_catchment = {"catchment": morondava_boundaries["catchment"]}
     handles = plotting._add_boundaries(ax, only_catchment, coastline=False)
-    assert [h.get_label() for h in handles] == ["Catchment (analysis unit)"]
+    assert [h.get_label() for h in handles] == ["Catchment, the analysis unit"]
 
 
 def test_categorical_maps_render_one_panel_per_field(morondava_boundaries):
@@ -967,3 +967,180 @@ def test_subcatchment_parts_sum_to_their_union():
     # And every basin actually draws on some cells, including the two smallest.
     counts = (metrics.subcatchment_weights(field, subcatchments) > 0).sum(("y", "x"))
     assert int(counts.min()) > 0
+
+
+# --- sub-basin selection --------------------------------------------------
+def _selection_cfg(selection):
+    """A config whose sub-basin selection is `selection`, everything else real."""
+    cfg = load_config()
+    cfg["boundaries"]["subcatchment_selection"] = selection
+    return cfg
+
+
+def test_subcatchment_selection_all_keeps_every_basin():
+    from src.io import select_subcatchments
+    frame = _basins([(43.0 + i, -21.0, 43.5 + i, -20.5) for i in range(3)])
+    kept = select_subcatchments(frame, _selection_cfg("all"))
+    assert list(kept["subcatchment"]) == ["SB1", "SB2", "SB3"]
+
+
+def test_subcatchment_selection_keeps_the_frames_order_not_the_configs():
+    """Panel order is set by the elevation sort, never by how the config lists names."""
+    from src.io import select_subcatchments
+    frame = _basins([(43.0 + i, -21.0, 43.5 + i, -20.5) for i in range(3)])
+    kept = select_subcatchments(frame, _selection_cfg(["SB3", "SB1"]))
+    assert list(kept["subcatchment"]) == ["SB1", "SB3"]
+    # Index reset, so row order is still panel order downstream.
+    assert list(kept.index) == [0, 1]
+
+
+def test_unknown_subcatchment_name_fails_loudly():
+    """A typo must name itself, and say what could have been meant."""
+    from src.io import select_subcatchments
+    frame = _basins([(43.0 + i, -21.0, 43.5 + i, -20.5) for i in range(3)])
+    with pytest.raises(ValueError, match="SB99"):
+        select_subcatchments(frame, _selection_cfg(["SB1", "SB99"]))
+    try:
+        select_subcatchments(frame, _selection_cfg(["SB99"]))
+    except ValueError as error:
+        assert "SB1" in str(error), "the message must list the names that do exist"
+
+
+@pytest.mark.parametrize("selection", ["SB1", [], ["SB1", "SB1"], [1, 2]])
+def test_validation_rejects_a_malformed_subcatchment_selection(selection):
+    with pytest.raises(ValueError, match="subcatchment_selection"):
+        _validate_config(_selection_cfg(selection))
+
+
+def test_selection_cannot_move_a_whole_catchment_number():
+    """The load-bearing guarantee: narrowing the per-basin view must not touch the union.
+
+    The union is weighted from the dissolved catchment polygon, so it cannot see the
+    selection at all, and a selected basin's own weights must be untouched too.
+    """
+    from src.io import select_subcatchments
+    field = _tiny_grid([[1.0, 1.0], [1.0, 1.0]])
+    all_basins = _basins([(43.875, -20.125, 44.125, -19.875),
+                          (44.125, -20.125, 44.375, -19.875),
+                          (43.875, -20.375, 44.125, -20.125)])
+    union_gdf = all_basins.dissolve().assign(subcatchment=["Whole catchment"])
+
+    selected = select_subcatchments(all_basins, _selection_cfg(["SB2"]))
+    assert list(selected["subcatchment"]) == ["SB2"]
+
+    # The union covers all three basins whichever one is selected, because it is
+    # weighted from the dissolved polygon and never from the selected rows.
+    union = metrics.subcatchment_weights(field, union_gdf).isel(subcatchment=0)
+    parts = metrics.subcatchment_weights(field, all_basins).sum("subcatchment")
+    assert float(np.abs(parts - union).max()) < 1e-9
+    assert float(union.sum()) > float(
+        metrics.subcatchment_weights(field, selected).sum())
+
+    # And a selected basin's own weights are byte-for-byte what they were.
+    full = metrics.subcatchment_weights(field, all_basins)
+    subset = metrics.subcatchment_weights(field, selected)
+    assert float(np.abs(full.sel(subcatchment="SB2")
+                        - subset.sel(subcatchment="SB2")).max()) == 0.0
+
+
+def test_raster_extent_is_pixel_edges_not_centres():
+    """The 1-D-coordinate counterpart of model_domain_extent, same rule."""
+    from src.io import raster_extent
+    field = _land_cover_field([[1, 2, 3], [1, 2, 3]], lon0=43.0, lat0=-21.0, step=0.5)
+    # Half a 0.5 degree pixel beyond the outermost centres, on all four sides.
+    assert raster_extent(field) == pytest.approx([42.75, 44.25, -21.25, -20.25])
+    assert raster_extent(field, margin=0.5) == pytest.approx(
+        [42.25, 44.75, -21.75, -19.75])
+
+
+# --- sub-basin time-series grid -------------------------------------------
+def _basin_event_series(offset=0.0):
+    """A 1-D event series carrying days_from_t0, as the grid figure expects."""
+    days = np.arange(-5, 6)
+    return _series(np.abs(days) * 0.1 + offset, days)
+
+
+def test_subcatchment_timeseries_grid_one_panel_per_basin():
+    from src import plotting
+    basins = {f"SB{i}": {"degraded": _basin_event_series(i),
+                         "restored": _basin_event_series(i - 0.05)}
+              for i in range(1, 10)}
+    fig = plotting.plot_subcatchment_timeseries_grid(basins, ylabel="Runoff [mm/day]")
+    assert sum(ax.get_visible() for ax in fig.axes) == 9
+    # A partial delivery draws a smaller grid rather than empty panels.
+    fewer = {name: basins[name] for name in ["SB1", "SB2", "SB3", "SB4"]}
+    assert sum(ax.get_visible() for ax in
+               plotting.plot_subcatchment_timeseries_grid(fewer).axes) == 4
+
+
+def test_subcatchment_timeseries_grid_shares_one_y_axis_and_marks_t0():
+    """Between-panel comparison is the point, so the panels must share a scale."""
+    from src import plotting
+    basins = {"SB1": {"degraded": _basin_event_series(0.0)},
+              "SB2": {"degraded": _basin_event_series(50.0)}}
+    fig = plotting.plot_subcatchment_timeseries_grid(basins)
+    assert fig.axes[0].get_ylim() == fig.axes[1].get_ylim()
+    # t0 marked in every panel, as a vertical line at day 0.
+    for ax in fig.axes[:2]:
+        assert any(float(line.get_xdata()[0]) == 0.0 for line in ax.lines[1:])
+    # ...and released when the caller asks for per-panel scaling.
+    unshared = plotting.plot_subcatchment_timeseries_grid(basins, share_y=False)
+    assert unshared.axes[0].get_ylim() != unshared.axes[1].get_ylim()
+
+
+# --- series colours and markers -------------------------------------------
+def test_series_colours_are_distinct_for_seven_series():
+    """Seven storylines need seven colours; five cycled made F and G repeat A and B."""
+    from src import plotting
+    colours = plotting.series_colours([f"event {i}" for i in range(7)])
+    assert len(set(colours.values())) == 7
+
+
+def test_series_colours_accept_a_fixed_mapping():
+    """A land cover must keep its colour on a figure that draws only some of them."""
+    from src import plotting
+    fixed = plotting.series_colours(["degraded", "restored", "multi-use"])
+    subset = plotting.series_colours(["restored", "multi-use"], fixed)
+    assert subset["restored"] == fixed["restored"]
+    # Without the mapping, position decides, which is the bug this guards.
+    assert plotting.series_colours(["restored"])["restored"] == fixed["degraded"]
+
+
+def test_change_scatter_gives_each_series_its_own_marker():
+    from src import plotting
+    series = {f"event {i}": (np.arange(4.0), np.arange(4.0) * -1) for i in range(7)}
+    fig = plotting.plot_change_scatter(series)
+    shapes = {collection.get_paths()[0].vertices.tobytes()
+              for collection in fig.axes[0].collections}
+    assert len(shapes) == 7
+
+
+# --- land-cover legend names ----------------------------------------------
+def test_class_legend_names_carry_no_bracketed_text(morondava_boundaries):
+    """UNLCCS qualifiers belong in the class table, not in a legend entry."""
+    from src import plotting
+    classes = pd.DataFrame({
+        "code": [1, 2],
+        "class_name": ["Sparse vegetation (tree, shrub, herbaceous cover) (<15%)",
+                       "Tree cover, broadleaved, evergreen, closed to open (>15%)"],
+        "colour": ["FFEBAF", "006400"],
+    })
+    fig = plotting.plot_land_cover_by_scenario(
+        {"degraded": _land_cover_field([[1, 2], [1, 2]])},
+        classes, morondava_boundaries)
+    labels = [text.get_text() for text in fig.legends[0].get_texts()]
+    assert "Sparse vegetation" in labels
+    assert not any("(" in label for label in labels)
+
+
+def test_shipped_class_names_stay_unique_when_shortened():
+    """Shortening must not merge two real classes into one legend entry."""
+    from pathlib import Path
+    from src import plotting
+    cfg = load_config()
+    table = Path(cfg["land_cover"]["class_table_path"])
+    if not table.is_file():
+        pytest.skip("data/derived/land_cover_classes.csv not present")
+    names = pd.read_csv(table)["class_name"]
+    shortened = [plotting._short_class_name(name) for name in names]
+    assert len(set(shortened)) == len(shortened)

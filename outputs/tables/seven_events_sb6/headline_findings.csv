@@ -1,0 +1,8 @@
+,return period (yrs),peak rainfall (mm/day),baseline peak runoff (mm/day),restored change (mm/day),restored change (%),sub-basins with a reduction,sub-basin change range (%),historical years reaching this rainfall,historical years reaching this runoff
+A: most intense (2679 yr),2679,136.0,76.2,-14.1,-18.6,1/1,-23 to -23,0,0
+B: upstream-driven (317 yr),317,51.4,17.4,-6.8,-39.4,1/1,-42 to -42,12,8
+C: upstream-driven (160 yr),160,66.4,30.4,-7.5,-24.8,1/1,-32 to -32,5,1
+D: downstream-driven (420 yr),420,108.1,55.5,-9.1,-16.4,1/1,-24 to -24,0,0
+E: downstream-driven (168 yr),168,75.9,34.7,-5.2,-15.1,1/1,-18 to -18,1,0
+F: double peak (207 yr),207,93.9,43.5,-7.2,-16.4,1/1,-20 to -20,0,0
+G: double peak (143 yr),143,46.0,17.6,-3.2,-18.0,1/1,-24 to -24,20,8

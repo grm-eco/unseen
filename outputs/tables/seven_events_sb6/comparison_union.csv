@@ -1,0 +1,15 @@
+storyline,scenario,baseline_mm_per_day,absolute_mm_per_day,percent
+A: most intense (2679 yr),Fully restored,76.241,-14.143,-18.55
+A: most intense (2679 yr),"Restored, multi-use",76.241,-13.264,-17.397
+B: upstream-driven (317 yr),Fully restored,17.367,-6.842,-39.397
+B: upstream-driven (317 yr),"Restored, multi-use",17.367,-6.741,-38.815
+C: upstream-driven (160 yr),Fully restored,30.449,-7.547,-24.786
+C: upstream-driven (160 yr),"Restored, multi-use",30.449,-7.297,-23.965
+D: downstream-driven (420 yr),Fully restored,55.547,-9.103,-16.388
+D: downstream-driven (420 yr),"Restored, multi-use",55.547,-8.229,-14.814
+E: downstream-driven (168 yr),Fully restored,34.653,-5.217,-15.055
+E: downstream-driven (168 yr),"Restored, multi-use",34.653,-4.758,-13.73
+F: double peak (207 yr),Fully restored,43.55,-7.153,-16.425
+F: double peak (207 yr),"Restored, multi-use",43.55,-6.463,-14.84
+G: double peak (143 yr),Fully restored,17.61,-3.169,-17.995
+G: double peak (143 yr),"Restored, multi-use",17.61,-3.032,-17.217

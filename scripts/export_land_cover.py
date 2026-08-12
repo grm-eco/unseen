@@ -68,13 +68,25 @@ EXTENT = [41.0, 51.5, -26.5, -11.0]
 
 # Resolution in degrees, or None to keep the source's own (~0.0028 deg, ~300 m).
 #
-# None is the default because figure 09 zooms to the modelled domain, roughly
-# 4 x 3 degrees. At the old 0.01 degree (~1 km) that zoom is only 400 x 300 pixels
-# and reads as blocks; at native it is ~1440 x 1080 and reads as a landscape. The
-# cost is file size, which for a deflate-compressed uint8 categorical raster is
-# small. Set a number here to downsample — `mode` (majority) resampling is then
-# applied, NEVER interpolation, because these are class codes.
-TARGET_RESOLUTION = None
+# 0.01 (~1 km) is a compromise, and the resolution the delivered exports carry.
+# Native looks better zoomed to the modelled domain, but it is 3781 x 5581 per
+# scenario, and figure 09 pcolormeshes three of them: 63 million quads for a figure
+# printed a few inches wide. Set None here for the sharper, slower version.
+# Whenever a number is set, resampling is `mode` (majority), NEVER interpolation,
+# because these are class codes.
+TARGET_RESOLUTION = 0.01
+
+# SECOND export of every raster, over the WHOLE source region (southern and eastern
+# Africa plus Madagascar) for the regional figure 09b, written as
+# `land_cover_<scenario>_regional.tif`.
+#
+# Coarsened on purpose. The source is 14390 x 11100 at ~300 m; kept at that
+# resolution this window is 160 million cells per scenario, which is minutes of
+# pcolormesh and hundreds of megabytes for a figure printed a few inches wide. At
+# 0.02 degrees it is 2025 x 1550, the same order as the Madagascar exports.
+# Downsampling uses `mode`, like every other resample here, because these are codes.
+REGIONAL_EXTENT = [11.0, 51.5, -35.0, -4.0]
+REGIONAL_RESOLUTION = 0.02
 
 # Human-readable scenario names for the geodatabase's raster names.
 RASTER_TO_SCENARIO = {
@@ -151,9 +163,16 @@ def read_class_table(gdalinfo: str, subdataset: str) -> pd.DataFrame:
     """Read one raster's attribute table: its own code -> class name mapping."""
     result = subprocess.run([gdalinfo, "-json", subdataset],
                             capture_output=True, text=True, check=True)
-    # The attribute table sits at the TOP level of gdalinfo's JSON, not under the
-    # band, even though the text output prints it after the band block.
-    rat = json.loads(result.stdout).get("rat")
+    # Where the attribute table sits in the JSON depends on the GDAL version: at the
+    # TOP level up to 3.9 (even though the text output prints it after the band
+    # block), under the BAND from 3.13. Look in both rather than pinning a version.
+    info = json.loads(result.stdout)
+    rat = info.get("rat")
+    if not rat:
+        for band in info.get("bands", []):
+            if band.get("rat"):
+                rat = band["rat"]
+                break
     if not rat:
         sys.exit(f"{subdataset} has no raster attribute table, so its class codes "
                  f"cannot be resolved to class names. Check the geodatabase.")
@@ -163,6 +182,48 @@ def read_class_table(gdalinfo: str, subdataset: str) -> pd.DataFrame:
         "raster_value": table["Value"].astype(int),
         "class_name": table["ClassName"].astype(str).str.strip(),
     })
+
+
+def crop_raster(gdal_translate: str, subdataset: str, extent, resolution):
+    """Crop one geodatabase raster to `extent`, optionally coarsening it.
+
+    Returns the pixel values and the GeoTIFF profile they came with. The crop goes
+    through a temporary file rather than a pipe because gdal_translate writes a
+    format, not a stream.
+
+    `resolution` is degrees, or None to keep the source grid exactly. Resampling,
+    when asked for, is ALWAYS `mode` (majority): averaging class codes 4 and 6
+    would produce code 5, a class that is not there.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        cropped = Path(tmp) / "cropped.tif"
+        command = [
+            gdal_translate, "-q",
+            # -projwin is (ulx uly lrx lry): upper-left then lower-right.
+            "-projwin", str(extent[0]), str(extent[3]),
+            str(extent[1]), str(extent[2]),
+        ]
+        if resolution is not None:
+            command += ["-tr", str(resolution), str(resolution), "-r", "mode"]
+        command += [subdataset, str(cropped)]
+        subprocess.run(command, check=True)
+
+        with rasterio.open(cropped) as src:
+            return src.read(1), src.profile
+
+
+def remap_to_shared_codes(values, classes, name_to_code):
+    """Translate one raster's private class codes onto the shared scheme.
+
+    Each geodatabase raster numbers its own classes alphabetically, so code 2 means
+    different things in different scenarios. A lookup array is both faster and
+    clearer than a chain of np.where calls.
+    """
+    lookup = np.zeros(int(values.max()) + 1, dtype="uint8")
+    for raster_value, class_name in classes.itertuples(index=False):
+        if raster_value < lookup.size:
+            lookup[raster_value] = name_to_code[class_name.casefold()]
+    return lookup[values]
 
 
 def main() -> None:
@@ -197,43 +258,25 @@ def main() -> None:
             sys.exit(f"{raster_name}: classes missing from {COLOUR_TABLE.name}: "
                      f"{sorted(unknown)}")
 
-        with tempfile.TemporaryDirectory() as tmp:
-            cropped = Path(tmp) / "cropped.tif"
-            command = [
-                gdal_translate, "-q",
-                # -projwin is (ulx uly lrx lry): upper-left then lower-right.
-                "-projwin", str(EXTENT[0]), str(EXTENT[3]),
-                str(EXTENT[1]), str(EXTENT[2]),
-            ]
-            # Only resample when a target resolution is asked for. Omitting -tr
-            # keeps the source grid exactly, which is both sharper and safer: no
-            # resampling at all cannot invent a class that is not there.
-            if TARGET_RESOLUTION is not None:
-                command += ["-tr", str(TARGET_RESOLUTION), str(TARGET_RESOLUTION),
-                            "-r", "mode"]   # majority — NEVER interpolate codes
-            command += [subdataset, str(cropped)]
-            subprocess.run(command, check=True)
+        # Two windows off the same source raster and the same class table: the
+        # Madagascar crop the analysis figures use, and the whole-region crop
+        # figure 09b uses. Same remapping for both, so a colour means the same
+        # thing on either.
+        for suffix, extent, resolution in (
+                ("", EXTENT, TARGET_RESOLUTION),
+                ("_regional", REGIONAL_EXTENT, REGIONAL_RESOLUTION)):
+            values, profile = crop_raster(gdal_translate, subdataset, extent,
+                                          resolution)
+            remapped = remap_to_shared_codes(values, classes, name_to_code)
 
-            with rasterio.open(cropped) as src:
-                values = src.read(1)
-                profile = src.profile
+            profile.update(dtype="uint8", count=1, nodata=0, compress="deflate")
+            destination = OUTPUT_DIR / f"land_cover_{scenario}{suffix}.tif"
+            with rasterio.open(destination, "w", **profile) as dst:
+                dst.write(remapped, 1)
 
-        # Remap this raster's private codes onto the shared palette codes. A lookup
-        # array is both faster and clearer than a chain of np.where calls.
-        lookup = np.zeros(int(values.max()) + 1, dtype="uint8")
-        for raster_value, class_name in classes.itertuples(index=False):
-            if raster_value < lookup.size:
-                lookup[raster_value] = name_to_code[class_name.casefold()]
-        remapped = lookup[values]
-
-        profile.update(dtype="uint8", count=1, nodata=0, compress="deflate")
-        destination = OUTPUT_DIR / f"land_cover_{scenario}.tif"
-        with rasterio.open(destination, "w", **profile) as dst:
-            dst.write(remapped, 1)
-
-        present = sorted(set(np.unique(remapped).tolist()) - {0})
-        print(f"  {scenario:20s} -> {destination.name}  "
-              f"{remapped.shape[1]}x{remapped.shape[0]}, {len(present)} classes")
+            present = sorted(set(np.unique(remapped).tolist()) - {0})
+            print(f"  {scenario:20s} -> {destination.name}  "
+                  f"{remapped.shape[1]}x{remapped.shape[0]}, {len(present)} classes")
 
     class_csv = OUTPUT_DIR / "land_cover_classes.csv"
     palette[["code", "class_name", "hexcol"]].rename(

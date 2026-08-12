@@ -1,0 +1,15 @@
+storyline,subcatchment,scenario,basin_peak_runoff_mm_per_day,absolute_mm_per_day,percent,basin_peak_rainfall_mm_per_day,return_period_years,union_peak_rainfall_mm_per_day,union_peak_runoff_mm_per_day
+A: most intense (2679 yr),SB6,Fully restored,92.643,-21.48,-23.186,154.421,2679,136.0,76.2
+A: most intense (2679 yr),SB6,"Restored, multi-use",92.643,-20.895,-22.554,154.421,2679,136.0,76.2
+B: upstream-driven (317 yr),SB6,Fully restored,36.532,-15.51,-42.456,84.889,317,51.4,17.4
+B: upstream-driven (317 yr),SB6,"Restored, multi-use",36.532,-15.371,-42.075,84.889,317,51.4,17.4
+C: upstream-driven (160 yr),SB6,Fully restored,56.922,-18.401,-32.327,109.505,160,66.4,30.4
+C: upstream-driven (160 yr),SB6,"Restored, multi-use",56.922,-18.104,-31.805,109.505,160,66.4,30.4
+D: downstream-driven (420 yr),SB6,Fully restored,58.135,-14.186,-24.402,113.803,420,108.1,55.5
+D: downstream-driven (420 yr),SB6,"Restored, multi-use",58.135,-13.721,-23.602,113.803,420,108.1,55.5
+E: downstream-driven (168 yr),SB6,Fully restored,27.034,-4.96,-18.347,62.206,168,75.9,34.7
+E: downstream-driven (168 yr),SB6,"Restored, multi-use",27.034,-4.61,-17.053,62.206,168,75.9,34.7
+F: double peak (207 yr),SB6,Fully restored,30.349,-5.935,-19.556,69.395,207,93.9,43.5
+F: double peak (207 yr),SB6,"Restored, multi-use",30.349,-5.547,-18.277,69.395,207,93.9,43.5
+G: double peak (143 yr),SB6,Fully restored,28.175,-6.636,-23.553,56.351,143,46.0,17.6
+G: double peak (143 yr),SB6,"Restored, multi-use",28.175,-6.616,-23.482,56.351,143,46.0,17.6

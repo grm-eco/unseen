@@ -110,6 +110,14 @@ def load_config(path: str | Path = "config.yaml") -> dict:
             scenario_id: data_root / relative
             for scenario_id, relative in cfg["land_cover"]["maps"].items()
         }
+        # The wide-region exports are optional: a checkout that has only ever run
+        # the older export script has the Madagascar maps and not these, and the
+        # regional figure is skipped rather than failing.
+        cfg["land_cover"]["regional_map_paths"] = {
+            scenario_id: data_root / relative
+            for scenario_id, relative in cfg["land_cover"].get("regional_maps",
+                                                               {}).items()
+        }
     cfg["paths"]["outputs_figures_abs"] = root / cfg["paths"]["outputs_figures"]
     cfg["paths"]["outputs_tables_abs"] = root / cfg["paths"]["outputs_tables"]
     driving_dir = root / cfg["paths"]["driving_dir"]
@@ -276,6 +284,21 @@ def _validate_config(cfg: dict) -> None:
             f"boundaries.subcatchment_order must be 'elevation' or 'id'; got "
             f"{boundaries['subcatchment_order']!r}"
         )
+    # Sub-basin selection: SHAPE only. The names (SB1..SB9) are derived from the
+    # shapefile when it is opened, so this function cannot know them; the name check
+    # lives in select_subcatchments, where the names exist.
+    selection = boundaries.get("subcatchment_selection", "all")
+    if selection != "all":
+        if (not isinstance(selection, list) or not selection
+                or not all(isinstance(name, str) for name in selection)):
+            problems.append(
+                f"boundaries.subcatchment_selection must be 'all' or a non-empty "
+                f"list of sub-basin names; got {selection!r}"
+            )
+        elif len(set(selection)) != len(selection):
+            problems.append(
+                f"boundaries.subcatchment_selection lists a name twice: {selection!r}"
+            )
 
     # Only files we claim to HAVE must exist. Scenarios and historical runs marked
     # available: false are placeholders for a future delivery — listing them is how
@@ -1026,6 +1049,58 @@ def load_subcatchments(cfg: dict, elevation=None) -> gpd.GeoDataFrame:
     return subcatchments.sort_values(sort_column).reset_index(drop=True)
 
 
+def select_subcatchments(subcatchments: gpd.GeoDataFrame,
+                         cfg: dict) -> gpd.GeoDataFrame:
+    """The sub-basins the per-basin analysis reports, per ``subcatchment_selection``.
+
+    ``"all"`` (the default, and what an absent key means) returns the frame
+    unchanged. A list keeps only the named sub-basins, so the 9-panel grids, the
+    per-sub-basin tables and the per-basin headline rows all shrink together.
+
+    Rows come back in the FRAME's order, which is the elevation order set by
+    :func:`load_subcatchments`, not in the order the config happens to list them.
+    Panel order is a scientific choice made once; a config listing must not
+    silently reorder every grid in the notebook.
+
+    This CANNOT move a whole-catchment number. The union is aggregated from the
+    dissolved catchment polygon, not from these rows, so the catchment-scale
+    series, metrics and headline table are the same whatever is selected. Keep the
+    unfiltered frame around for anything describing the catchment as a whole (the
+    thematic map, the total area, the parts-sum-to-whole weight check).
+
+    Parameters
+    ----------
+    subcatchments : geopandas.GeoDataFrame
+        From :func:`load_subcatchments`, carrying the ``subcatchment`` column.
+
+    Returns
+    -------
+    geopandas.GeoDataFrame
+        The selected rows, index reset, so row order is still panel order.
+
+    Raises
+    ------
+    ValueError
+        If any name is not a sub-basin of this shapefile. Lists every unknown name
+        at once, and the names that do exist, the same contract as
+        ``_validate_config``.
+    """
+    selection = cfg["boundaries"].get("subcatchment_selection", "all")
+    if selection == "all":
+        return subcatchments
+
+    available = list(subcatchments["subcatchment"])
+    unknown = [name for name in selection if name not in available]
+    if unknown:
+        raise ValueError(
+            f"boundaries.subcatchment_selection names sub-basins that are not in "
+            f"this shapefile: {unknown}. Available: {available}"
+        )
+
+    kept = subcatchments[subcatchments["subcatchment"].isin(selection)]
+    return kept.reset_index(drop=True)
+
+
 def _mean_elevation_per_polygon(elevation, polygons) -> np.ndarray:
     """Area-mean elevation (m) inside each polygon, one value per row.
 
@@ -1141,6 +1216,9 @@ def model_domain_extent(ds, margin: float = 0.0) -> list[float]:
     domain changes. The cell size is inferred from the coordinate spacing, so this
     works for any regular grid, not just the 0.25 degree one.
 
+    For a raster with 1-D coordinates (land cover, elevation) use
+    :func:`raster_extent`, which applies the same rule to that coordinate shape.
+
     Parameters
     ----------
     ds : xarray.Dataset or DataArray
@@ -1162,6 +1240,42 @@ def model_domain_extent(ds, margin: float = 0.0) -> list[float]:
     # padding a clipped dataset carries, where a plain diff of the edge would not be.
     half_dx = float(np.nanmedian(np.abs(np.diff(lon, axis=1)))) / 2
     half_dy = float(np.nanmedian(np.abs(np.diff(lat, axis=0)))) / 2
+    return [
+        float(np.nanmin(lon)) - half_dx - margin,
+        float(np.nanmax(lon)) + half_dx + margin,
+        float(np.nanmin(lat)) - half_dy - margin,
+        float(np.nanmax(lat)) + half_dy + margin,
+    ]
+
+
+def raster_extent(field, margin: float = 0.0) -> list[float]:
+    """The map view covering exactly the pixels of a 1-D-coordinate raster.
+
+    The land-cover and elevation rasters carry 1-D ``latitude``/``longitude`` pixel
+    centres where the JULES output carries 2-D ones, so
+    :func:`model_domain_extent` cannot read them. Same rule and same reason:
+    return the OUTER EDGES so a map framed on it shows whole pixels, and derive it
+    from the file rather than from config so the view cannot drift from the data.
+
+    Parameters
+    ----------
+    field : xarray.DataArray
+        From :func:`open_land_cover_map` or :func:`open_elevation`.
+    margin : float
+        Extra degrees added on all four sides. 0 frames tightly on the raster.
+
+    Returns
+    -------
+    list of float
+        ``[lon_min, lon_max, lat_min, lat_max]``, ready for
+        ``cartopy.GeoAxes.set_extent``.
+    """
+    lon = field["longitude"].values
+    lat = field["latitude"].values
+    # Half a pixel from the median spacing, matching model_domain_extent. Latitude
+    # usually runs north to south on these rasters, hence the absolute value.
+    half_dx = float(np.nanmedian(np.abs(np.diff(lon)))) / 2
+    half_dy = float(np.nanmedian(np.abs(np.diff(lat)))) / 2
     return [
         float(np.nanmin(lon)) - half_dx - margin,
         float(np.nanmax(lon)) + half_dx + margin,

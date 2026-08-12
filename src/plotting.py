@@ -22,6 +22,7 @@ Everything else here still works entirely offline.
 """
 from __future__ import annotations
 
+import re
 import textwrap
 from pathlib import Path
 
@@ -34,6 +35,25 @@ from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.lines import Line2D
 
 
+# Resolution every figure is saved at. A module default so the module still works
+# from a scratch script, overridden once per session from config.yaml by
+# `set_figure_dpi`. Notebook 02 saves 78 figures and embeds each of them in the
+# executed .ipynb, so this number sets the notebook's size as much as the images'.
+_FIGURE_DPI = 150
+
+
+def set_figure_dpi(dpi):
+    """Set the resolution every later ``save_path`` is written at.
+
+    Call it once, near the top of a notebook, with
+    ``cfg["plotting"]["figure_dpi"]``. Passing None leaves the current value, so a
+    config without the key changes nothing.
+    """
+    global _FIGURE_DPI
+    if dpi is not None:
+        _FIGURE_DPI = int(dpi)
+
+
 def _save(fig, save_path):
     """Write the figure to save_path (creating parent dirs) and return it.
 
@@ -44,7 +64,7 @@ def _save(fig, save_path):
     if save_path is not None:
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(save_path, dpi=150)
+        fig.savefig(save_path, dpi=_FIGURE_DPI)
     return fig
 
 
@@ -99,9 +119,9 @@ _DEFAULT_MAP_LAYERS = {
 # config, because they describe what the LINE means, not what the file is.
 _BOUNDARY_LABELS = {
     "coastline": "Coastline",
-    "municipal": "Morondava district (ADM2)",
+    "municipal": "Morondava district",
     "subcatchments": "Sub-basins",
-    "catchment": "Catchment (analysis unit)",
+    "catchment": "Catchment, the analysis unit",
 }
 
 # Printed at most once per session. A missing coastline is worth saying out loud,
@@ -295,21 +315,29 @@ def plot_boundary_over_grid(field2d, boundaries, save_path=None,
 # 2. Event-relative time series
 # ---------------------------------------------------------------------------
 def plot_event_timeseries(panels, save_path=None,
-                          title="Event-relative hydrological response"):
+                          title="Event-relative hydrological response",
+                          colors=None):
     """Stacked panels of catchment series vs days-from-t0, one line per scenario.
 
     ``panels`` is an ordered list of ``(variable_label, series_by_scenario)``,
     where ``series_by_scenario`` maps a scenario label to a 1-D DataArray carrying
     a ``days_from_t0`` coordinate. A dashed vertical line marks t0 (day 0). Every
     panel shares the same x-axis so rainfall, runoff, soil moisture and ET line up.
+
+    ``colors`` is a palette or, better, the fixed mapping from
+    :func:`series_colours`, so a land cover has the same colour here as on every
+    other figure in the notebook.
     """
     n = len(panels)
     fig, axes = plt.subplots(n, 1, figsize=(9, 2.4 * n), sharex=True)
     axes = np.atleast_1d(axes)
+    # One colour per scenario, taken from the first panel's series order so every
+    # panel colours the same scenario the same way.
+    colour_of = _series_colours(list(panels[0][1]), colors) if panels else {}
     for ax, (var_label, series_by_scenario) in zip(axes, panels):
         for scenario_label, series in series_by_scenario.items():
             ax.plot(series["days_from_t0"], series.values, label=scenario_label,
-                    linewidth=1.4)
+                    linewidth=1.4, color=colour_of.get(scenario_label))
         ax.axvline(0, color="k", linestyle="--", linewidth=0.8, alpha=0.6)
         units = next(iter(series_by_scenario.values())).attrs.get("units", "")
         ax.set_ylabel(f"{var_label}\n[{units}]")
@@ -493,9 +521,25 @@ def plot_historical_context(series, storyline_value=None, save_path=None,
 # ---------------------------------------------------------------------------
 # 5c. Categorical maps (for diagnostics: which cells are in which state)
 # ---------------------------------------------------------------------------
-# A deliberately plain, colour-blind-safe set: orange / blue / grey are
-# distinguishable under all common forms of colour vision deficiency.
-_CATEGORY_COLORS = ["#E69F00", "#56B4E9", "#999999", "#009E73", "#CC79A7"]
+# A deliberately plain, colour-blind-safe set (Okabe-Ito): distinguishable under
+# all common forms of colour vision deficiency and in greyscale. Eight, because
+# seven storylines need seven; the first five are the original list, unchanged, so
+# the three land covers keep the colours earlier figures gave them.
+#
+# This is the standalone FALLBACK, the same arrangement as `_DEFAULT_MAP_LAYERS`.
+# config.yaml `plotting.category_colours` is the source of truth, passed in by the
+# notebook as `colors=`.
+_CATEGORY_COLORS = ["#E69F00", "#56B4E9", "#999999", "#009E73", "#CC79A7",
+                    "#0072B2", "#D55E00", "#000000"]
+
+# Marker cycle, paired with the colours. Shape survives overlapping points where
+# hue alone does not. Fallback for `plotting.series_markers` in config.yaml.
+_SERIES_MARKERS = ["o", "s", "^", "D", "v", "P", "X", "*"]
+
+# The same idea for lines. The two restoration covers often lie within a line width
+# of each other, so the one drawn first disappears under the second unless the
+# dashes differ.
+_SERIES_LINESTYLES = ["-", "--", ":", "-."]
 
 
 def plot_categorical_maps(fields_by_title, category_labels, boundaries,
@@ -581,10 +625,30 @@ def plot_categorical_maps(fields_by_title, category_labels, boundaries,
 # ---------------------------------------------------------------------------
 # 5d. Land cover by scenario, over the modelled domain
 # ---------------------------------------------------------------------------
+def _short_class_name(name):
+    """A land-cover class name with its parenthetical qualifiers removed.
+
+    UNLCCS names carry their cover-fraction thresholds in brackets ("Sparse
+    vegetation (tree, shrub, herbaceous cover) (<15%)"), which is three quarters of
+    a legend entry and pushes the legend past the edge of the figure.
+
+    Stripped at DISPLAY time, not in ``data/derived/land_cover_classes.csv``: that
+    table is written by ``scripts/export_land_cover.py``, which needs an external
+    GDAL, so an edit there is lost on the next export and cannot be reproduced by
+    anyone without GDAL. The full name stays authoritative in the file.
+
+    Checked against the shipped 27-class table: all 27 stay distinct once stripped.
+    The closest pairs are codes 3 and 4 ("Mosaic cropland / natural vegetation"
+    against "Mosaic natural vegetation / cropland") and 8 and 9.
+    """
+    without_brackets = re.sub(r"\s*\([^()]*\)", "", str(name))
+    return re.sub(r"\s+", " ", without_brackets).strip().rstrip(",/ ").strip()
+
+
 def plot_land_cover_by_scenario(
         land_cover_by_scenario, classes, boundaries,
         save_path=None, title=None, ocean_color="#AFC8DC",
-        extent=None, map_layers=None):
+        extent=None, map_layers=None, panel_height=5.0, legend_ncol=2):
     """One panel per scenario, each showing THAT scenario's own land cover.
 
     The orientation figure: it answers "what is the landscape each scenario
@@ -616,6 +680,13 @@ def plot_land_cover_by_scenario(
         so the scenarios are directly comparable. Pass the modelled domain
         (``io.model_domain_extent``); without it each panel frames on its own
         raster, which is the whole of Madagascar and far wider than the model runs.
+    panel_height : float
+        Height of one panel in inches. Raise it for a tall region (the full mapped
+        region is 15.5 degrees of latitude against the modelled domain's 4), where
+        the default leaves the legend competing with the maps for the page.
+    legend_ncol : int
+        Legend columns. Two suits the modelled domain; a wider figure can take
+        three. The class names are long, so more columns run off both edges.
 
     Returns
     -------
@@ -640,7 +711,8 @@ def plot_land_cover_by_scenario(
     # see it is absent from one panel rather than wondering what the colour was.
     # The class table spans every scenario (27 classes) and a given view uses ~14,
     # so listing all of them would imply classes that are not on the page.
-    code_to_name = dict(zip(classes["code"].astype(int), classes["class_name"]))
+    code_to_name = {int(code): _short_class_name(name)
+                    for code, name in zip(classes["code"], classes["class_name"])}
     present = set()
     for field in land_cover_by_scenario.values():
         present.update(int(v) for v in np.unique(field) if v > 0)
@@ -663,21 +735,20 @@ def plot_land_cover_by_scenario(
         first = land_cover_by_scenario[labels[0]]
         lon_span = float(first["longitude"].max() - first["longitude"].min())
         lat_span = float(first["latitude"].max() - first["latitude"].min())
-    panel_height = 5.0
     panel_width = max(2.6, panel_height * lon_span / max(lat_span, 1e-6))
 
     # Add the legend's height to the FIGURE rather than letting it eat the panels'.
     # Constrained layout shrinks the axes to make room for an "outside" legend, and
     # a cartopy axis at fixed aspect loses width as well as height when it shrinks —
-    # so a tall legend leaves the maps stranded in white space. Two entries per row
-    # at ~0.17 inch, plus padding for the suptitle.
+    # so a tall legend leaves the maps stranded in white space. `legend_ncol` entries
+    # per row at ~0.17 inch, plus padding for the suptitle.
     #
     # The legend also carries the boundary lines, so count those rows too. One entry
     # per drawn polygon layer plus the coastline; if the coastline fails offline we
     # over-reserve by one row, which is invisible.
     n_legend_entries = len(handles) + 1 + sum(
         1 for name in _BOUNDARY_DRAW_ORDER if name in boundaries)
-    legend_inches = 0.17 * int(np.ceil(n_legend_entries / 2)) + 0.6
+    legend_inches = 0.17 * int(np.ceil(n_legend_entries / legend_ncol)) + 0.8
 
     fig_width = panel_width * ncol
     fig_height = panel_height * nrow + legend_inches
@@ -728,9 +799,9 @@ def plot_land_cover_by_scenario(
     # that silently collapses the axes boxes, and the per-panel titles then get
     # positions of NaN and never draw at all.
     #
-    # Two columns, not more: UNLCCS class names are long ("Mosaic natural
-    # vegetation (Tree, shrub, herbaceous cover) (>50%) / cropland (<50%)") and a
-    # wider legend simply runs off both edges of the figure.
+    # Two columns by default, not more: UNLCCS class names are long even with their
+    # brackets stripped ("Mosaic natural vegetation / cropland") and a wider legend
+    # runs off both edges. A wider figure can afford `legend_ncol=3`.
     # Extra padding around the axes. Cartopy draws its gridline labels OUTSIDE the
     # axes bounding box, so constrained layout does not know they are there: without
     # h_pad it butts the legend against the longitude labels, and without w_pad the
@@ -742,7 +813,7 @@ def plot_land_cover_by_scenario(
     # reader needs to know what the outlines are without going back to figure 00.
     # Appended after the classes so the two groups stay visually separate.
     fig.legend(handles=handles + boundary_handles, loc="outside lower center",
-               ncol=2, frameon=False, fontsize=7.5)
+               ncol=legend_ncol, frameon=False, fontsize=7.5)
     if title:
         fig.suptitle(title)
     return _save(fig, save_path)
@@ -837,10 +908,65 @@ def plot_pft_fraction_change_maps(changes_by_scenario, boundaries, save_path=Non
 # One colour per scenario throughout, from `_CATEGORY_COLORS`, so a reader learns
 # the mapping once and it holds across every figure in the notebook.
 # ---------------------------------------------------------------------------
+def _cycle_over(labels, chosen, fallback):
+    """Map an ordered list of series labels onto a palette or marker cycle.
+
+    A dict is passed straight through, which is how a caller pins one land cover
+    to one colour across every figure. A list is cycled by POSITION, so the same
+    label can come out differently on two figures that list their series
+    differently: use `series_colours` once and pass the mapping when that matters.
+    """
+    if isinstance(chosen, dict):
+        return chosen
+    palette = chosen or fallback
+    return {label: palette[i % len(palette)] for i, label in enumerate(labels)}
+
+
 def _series_colours(labels, colors=None):
     """Map an ordered list of series labels to colours, cycling if it runs out."""
-    palette = colors or _CATEGORY_COLORS
-    return {label: palette[i % len(palette)] for i, label in enumerate(labels)}
+    return _cycle_over(labels, colors, _CATEGORY_COLORS)
+
+
+def _series_markers(labels, markers=None):
+    """Map an ordered list of series labels to markers, cycling if it runs out."""
+    return _cycle_over(labels, markers, _SERIES_MARKERS)
+
+
+def series_colours(labels, colors=None) -> dict:
+    """A fixed label -> colour map, so one series keeps its colour on every figure.
+
+    Build it ONCE (over every land cover, say) and pass it as ``colors=`` to each
+    figure. Without it, colours are assigned by position in whatever list a figure
+    happens to draw, so a land cover shown on its own picks up the first colour,
+    which belongs to a different land cover everywhere else.
+
+    Parameters
+    ----------
+    labels : sequence of str
+        Every series label that should have a reserved colour, in the order the
+        colours are handed out.
+    colors : sequence of str, optional
+        Palette; ``plotting.category_colours`` from config.yaml. Defaults to the
+        module's own Okabe-Ito set.
+    """
+    return _cycle_over(list(labels), colors, _CATEGORY_COLORS)
+
+
+def series_markers(labels, markers=None) -> dict:
+    """A fixed label -> marker map, the partner of :func:`series_colours`."""
+    return _cycle_over(list(labels), markers, _SERIES_MARKERS)
+
+
+def _caveat_stamp(fig, caveat, fig_height):
+    """Stamp a limitation across the top of a figure, in crimson.
+
+    For something a reader must not miss while looking at the PNG on its own, away
+    from the notebook cell that explains it.
+    """
+    fig.text(0.5, 1 - 0.62 / fig_height, caveat, ha="center", fontsize=8,
+             color="crimson",
+             bbox=dict(boxstyle="round,pad=0.3", facecolor="mistyrose",
+                       edgecolor="crimson", alpha=0.9))
 
 
 def plot_thematic_map(elevation, boundaries, subcatchments=None, save_path=None,
@@ -1112,9 +1238,7 @@ def plot_subcatchment_historical_grid(distributions, storyline_values,
     colour_of = _series_colours(storyline_labels, colors)
     # One marker per storyline as well as one colour: the points sit on top of
     # each other on a narrow box, and shape survives that better than hue alone.
-    markers = ["o", "s", "^", "D", "v", "P", "X"]
-    marker_of = {label: markers[i % len(markers)]
-                 for i, label in enumerate(storyline_labels)}
+    marker_of = _series_markers(storyline_labels)
 
     # The legend wraps to fit the figure's width rather than always sitting on one
     # row: with five storylines and long labels, a single row overruns both edges of
@@ -1168,10 +1292,7 @@ def plot_subcatchment_historical_grid(distributions, storyline_values,
                         for label in storyline_labels],
                loc="lower center", ncol=legend_ncol, fontsize=8, frameon=False)
     if caveat:
-        fig.text(0.5, 1 - 0.62 / fig_height, caveat, ha="center", fontsize=8,
-                 color="crimson",
-                 bbox=dict(boxstyle="round,pad=0.3", facecolor="mistyrose",
-                           edgecolor="crimson", alpha=0.9))
+        _caveat_stamp(fig, caveat, fig_height)
     fig.suptitle(title, y=1 - 0.26 / fig_height)
     fig.subplots_adjust(left=0.75 / fig_width, right=1 - 0.15 / fig_width,
                         top=1 - top_inches / fig_height,
@@ -1180,40 +1301,154 @@ def plot_subcatchment_historical_grid(distributions, storyline_values,
     return _save(fig, save_path)
 
 
+def plot_two_factor_scatter(points, x_column, y_column, colour_column,
+                            marker_column, save_path=None,
+                            title="Change against an explanatory variable",
+                            xlabel="explanatory variable", ylabel="change (%)",
+                            colors=None, markers=None, colour_order=None,
+                            marker_order=None, colour_title=None,
+                            marker_title=None, reference_line=0.0, alpha=1.0,
+                            caveat=None):
+    """Scatter carrying TWO categories at once: one as colour, one as shape.
+
+    Section 13's figure. Every point is one (event, sub-basin, land cover)
+    comparison, and two of those three need to be readable off the figure: colour
+    says WHERE (which sub-basin) and shape says WHICH LAND COVER. The event is
+    recoverable from the x-axis on the event-scale measures, and from the CSV
+    otherwise, so it is deliberately not a third encoding.
+
+    Two legends, one per factor, because a combined legend of 9 x 2 entries would
+    be longer than the figure is tall.
+
+    Parameters
+    ----------
+    points : pandas.DataFrame
+        Tidy, one row per point. Only the four named columns are read.
+    x_column, y_column : str
+        Columns to plot. y is a percentage change here, but nothing enforces that.
+    colour_column, marker_column : str
+        Categorical columns driving the two encodings.
+    colour_order, marker_order : sequence, optional
+        Category order, which fixes which colour and which shape each category
+        gets. Pass the notebook's own order (sub-basins by elevation, land covers
+        as configured); without it the order is whatever the data happens to hold.
+    colors, markers : sequence or dict, optional
+        Palette and marker cycle, from config.yaml. Cycled if a category runs past
+        the end of either.
+    colour_title, marker_title : str, optional
+        Legend headings. Default to the column names, which are usually the
+        table's names rather than a reader's.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+    """
+    colour_values = (list(colour_order) if colour_order is not None
+                     else list(dict.fromkeys(points[colour_column])))
+    marker_values = (list(marker_order) if marker_order is not None
+                     else list(dict.fromkeys(points[marker_column])))
+    colour_of = _series_colours(colour_values, colors)
+    marker_of = _series_markers(marker_values, markers)
+
+    fig_height = 5.5
+    fig, ax = plt.subplots(figsize=(9, fig_height))
+    if reference_line is not None:
+        ax.axhline(reference_line, color="k", linestyle="--", linewidth=0.8,
+                   alpha=0.6)
+
+    # One scatter call per (colour, shape) combination: matplotlib takes a single
+    # marker per call, so a per-point shape has to be drawn group by group.
+    for colour_value in colour_values:
+        for marker_value in marker_values:
+            group = points[(points[colour_column] == colour_value)
+                           & (points[marker_column] == marker_value)]
+            if group.empty:
+                continue
+            ax.scatter(group[x_column], group[y_column], s=55,
+                       color=colour_of[colour_value],
+                       marker=marker_of[marker_value], alpha=alpha,
+                       edgecolor="black", linewidth=0.4, zorder=3)
+
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    ax.grid(True, alpha=0.3)
+
+    # Colour legend inside the axes, shape legend below it. `add_artist` is what
+    # keeps the first one: a second `ax.legend` call would otherwise replace it.
+    colour_handles = [Line2D([], [], linestyle="none", marker="o",
+                             color=colour_of[value], markeredgecolor="black",
+                             markeredgewidth=0.4, label=str(value))
+                      for value in colour_values]
+    marker_handles = [Line2D([], [], linestyle="none", marker=marker_of[value],
+                             color="#555555", markeredgecolor="black",
+                             markeredgewidth=0.4, label=str(value))
+                      for value in marker_values]
+    colour_legend = ax.legend(handles=colour_handles,
+                              title=colour_title or colour_column,
+                              fontsize=8, title_fontsize=8, loc="upper left",
+                              bbox_to_anchor=(1.01, 1.0), frameon=False)
+    ax.add_artist(colour_legend)
+    ax.legend(handles=marker_handles, title=marker_title or marker_column,
+              fontsize=8, title_fontsize=8, loc="lower left",
+              bbox_to_anchor=(1.01, 0.0), frameon=False)
+
+    fig.tight_layout()
+    if caveat:
+        fig.subplots_adjust(top=1 - 1.05 / fig_height)
+        _caveat_stamp(fig, caveat, fig_height)
+    return _save(fig, save_path)
+
+
 def plot_change_scatter(series, save_path=None,
                         title="Change against an explanatory variable",
                         xlabel="explanatory variable", ylabel="change (%)",
-                        colors=None, annotate=None, reference_line=0.0):
+                        colors=None, markers=None, annotate=None,
+                        reference_line=0.0, alpha=1.0, caveat=None):
     """Scatter of a change against something that might explain it, one series per group.
 
     Deliberately general in its x-axis, because notebook 02 asks the same shape of
-    question twice and the answer should be read the same way both times:
+    question three times and the answer should be read the same way each time:
 
     * section 7c, change against SUB-BASIN MEAN ELEVATION, one series per storyline
       and one point per sub-basin. Does the land-cover effect have a topographic
       signature?
-    * section 12b, change against BASELINE PEAK RUNOFF, one series per land cover
-      and one point per storyline. Does the benefit hold as events grow?
+    * section 13, change against a measure of EVENT MAGNITUDE, one series per land
+      cover and one point per sub-basin per event. Does the benefit hold as events
+      grow?
+    * the same question at catchment scale, one point per event.
 
-    In both, a consistent ordering across series is evidence and a scatter that
-    reorders from series to series is not.
+    In all of them, a consistent ordering across series is evidence and a scatter
+    that reorders from series to series is not.
 
     Parameters
     ----------
     series : dict
         ``{series_label: (x_values, y_values)}``, both 1-D and the same length,
         with the points in a consistent order across series.
+    colors, markers : sequence or dict, optional
+        Palette and marker cycle, or fixed label maps from :func:`series_colours`
+        and :func:`series_markers`. Colour is the primary encoding; shape is there
+        so seven series, or a hundred-odd overlapping points, stay separable.
     annotate : sequence of str, optional
         Point labels, in that same order. When given, the points of the FIRST
         series are labelled; repeating the labels on every series would be
         unreadable, and the x positions are shared anyway.
     reference_line : float or None
         Horizontal line, e.g. 0 to mark "no change". None to omit.
+    alpha : float
+        Point opacity. Below 1 for a crowded figure, where overlapping points
+        would otherwise read as one.
+    caveat : str, optional
+        Stamped on the figure in crimson, for a limitation a reader must not miss
+        when the PNG is read away from the notebook.
     """
     labels = list(series)
     colour_of = _series_colours(labels, colors)
+    marker_of = _series_markers(labels, markers)
 
-    fig, ax = plt.subplots(figsize=(8, 5))
+    fig_height = 5.0
+    fig, ax = plt.subplots(figsize=(8, fig_height))
     if reference_line is not None:
         ax.axhline(reference_line, color="k", linestyle="--", linewidth=0.8,
                    alpha=0.6)
@@ -1221,6 +1456,7 @@ def plot_change_scatter(series, save_path=None,
     for label in labels:
         x_values, y_values = series[label]
         ax.scatter(x_values, y_values, s=55, color=colour_of[label], label=label,
+                   marker=marker_of[label], alpha=alpha,
                    edgecolor="black", linewidth=0.4, zorder=3)
 
     if annotate is not None and labels:
@@ -1235,4 +1471,102 @@ def plot_change_scatter(series, save_path=None,
     ax.grid(True, alpha=0.3)
     ax.legend(fontsize=8)
     fig.tight_layout()
+    # After tight_layout, and with the axes pulled down to make room: stamped at the
+    # default height the banner would sit over the top of the data.
+    if caveat:
+        fig.subplots_adjust(top=1 - 1.05 / fig_height)
+        _caveat_stamp(fig, caveat, fig_height)
+    return _save(fig, save_path)
+
+
+def plot_subcatchment_timeseries_grid(series_by_basin, save_path=None, title=None,
+                                      ylabel="value", ncol=3, colors=None,
+                                      share_y=True, caveat=None):
+    """Grid of event-relative series, one panel per sub-basin, one line per land cover.
+
+    The per-sub-basin counterpart of :func:`plot_event_timeseries`, for ONE
+    variable at a time. There, each panel is a different variable over the whole
+    catchment; here, each panel is the same variable in a different place.
+
+    Panels DO share a y-axis by default, unlike
+    :func:`plot_subcatchment_historical_grid`. The question here is a comparison
+    BETWEEN panels ("which basin responds hardest, and where do the land covers
+    separate"), and per-panel scaling would make nine basins spanning a factor of
+    ten look alike. Set ``share_y=False`` where the small basins would otherwise
+    vanish.
+
+    Parameters
+    ----------
+    series_by_basin : dict
+        ``{basin_label: {series_label: 1-D DataArray carrying a days_from_t0
+        coordinate}}``. Panel order is the outer dict's order (the notebook passes
+        elevation order); line order and colour come from the inner dict.
+    ylabel : str
+        Variable name and units, e.g. ``"Runoff [mm/day]"``. Drawn on the left
+        column only.
+    caveat : str, optional
+        Stamped on the figure in crimson.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+    """
+    panel_labels = list(series_by_basin)
+    n_col = min(ncol, len(panel_labels))
+    n_row = int(np.ceil(len(panel_labels) / n_col))
+    # Series order from the first panel, so every panel colours a land cover the
+    # same way even if one basin is missing a series.
+    series_labels = list(series_by_basin[panel_labels[0]])
+    colour_of = _series_colours(series_labels, colors)
+    # Dash pattern as well as colour: the two restoration covers track each other to
+    # within a line width in most basins, and whichever is drawn second hides the
+    # other completely on a plain solid line.
+    style_of = _cycle_over(series_labels, None, _SERIES_LINESTYLES)
+
+    # Margins in INCHES, converted below, for the same reason as the historical
+    # grid: suptitle, legend and axis labels are a fixed physical size, so a
+    # fraction that suits a nine-panel figure crushes a two-panel one.
+    top_inches = 0.70
+    bottom_inches = 0.75
+    fig_width, fig_height = 3.0 * n_col, 2.2 * n_row + top_inches + bottom_inches
+
+    fig, axes = plt.subplots(n_row, n_col, figsize=(fig_width, fig_height),
+                             squeeze=False, sharex=True, sharey=share_y)
+    flat_axes = [ax for row in axes for ax in row]
+
+    for index, (ax, panel_label) in enumerate(zip(flat_axes, panel_labels)):
+        for series_label, series in series_by_basin[panel_label].items():
+            ax.plot(series["days_from_t0"], series.values, linewidth=1.2,
+                    color=colour_of.get(series_label),
+                    linestyle=style_of[series_label], label=series_label)
+        # t0 is the rainfall peak, so day 0 is the anchor every panel shares.
+        ax.axvline(0, color="k", linestyle="--", linewidth=0.8, alpha=0.6)
+        ax.set_title(panel_label, fontsize=10)
+        ax.grid(True, alpha=0.3)
+        ax.tick_params(labelsize=8)
+        if index % n_col == 0:
+            ax.set_ylabel(ylabel, fontsize=8)
+        if index >= len(panel_labels) - n_col:
+            ax.set_xlabel("Days from t0", fontsize=8)
+            # `sharex` hides tick labels on every row but the grid's last. When the
+            # basin count does not fill the grid those last axes are hidden below,
+            # taking the only tick labels with them, so put them back here.
+            ax.tick_params(labelbottom=True)
+
+    # Trailing empty panels when the basin count does not fill the grid.
+    for ax in flat_axes[len(panel_labels):]:
+        ax.set_visible(False)
+
+    fig.legend(handles=[Line2D([], [], color=colour_of[label],
+                               linestyle=style_of[label], label=label)
+                        for label in series_labels],
+               loc="lower center", ncol=len(series_labels), fontsize=8,
+               frameon=False)
+    if caveat:
+        _caveat_stamp(fig, caveat, fig_height)
+    fig.suptitle(title, y=1 - 0.26 / fig_height)
+    fig.subplots_adjust(left=0.85 / fig_width, right=1 - 0.15 / fig_width,
+                        top=1 - top_inches / fig_height,
+                        bottom=bottom_inches / fig_height,
+                        wspace=0.25, hspace=0.45)
     return _save(fig, save_path)

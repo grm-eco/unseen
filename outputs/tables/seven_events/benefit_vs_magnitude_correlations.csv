@@ -1,0 +1,17 @@
+x_measure,scenario,level,spearman_rho,p_value,n
+union_peak_runoff,Fully restored,sub-basin,0.085,0.509,63
+union_peak_runoff,Fully restored,event,0.464,0.294,7
+union_peak_runoff,"Restored, multi-use",sub-basin,0.097,0.45,63
+union_peak_runoff,"Restored, multi-use",event,0.464,0.294,7
+union_peak_rainfall,Fully restored,sub-basin,0.041,0.75,63
+union_peak_rainfall,Fully restored,event,0.357,0.432,7
+union_peak_rainfall,"Restored, multi-use",sub-basin,0.058,0.651,63
+union_peak_rainfall,"Restored, multi-use",event,0.357,0.432,7
+basin_peak_runoff,Fully restored,sub-basin,0.282,0.025,63
+basin_peak_runoff,"Restored, multi-use",sub-basin,0.295,0.019,63
+basin_peak_rainfall,Fully restored,sub-basin,0.102,0.427,63
+basin_peak_rainfall,"Restored, multi-use",sub-basin,0.124,0.333,63
+return_period,Fully restored,sub-basin,-0.07,0.584,63
+return_period,Fully restored,event,-0.036,0.939,7
+return_period,"Restored, multi-use",sub-basin,-0.054,0.674,63
+return_period,"Restored, multi-use",event,-0.036,0.939,7

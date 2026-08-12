@@ -1,0 +1,8 @@
+storyline,return_period_yrs,config t0,on-grid rainfall peak,t0 matches,catchment-mean peak (mm/day),peak cell that day (mm/day),catalogue discharge peak,rainfall leads by (days),discharge peak in window
+event_A,2679,2012-02-03,2012-02-03,True,133.0,167.3,2012-02-03,0,True
+event_B,317,2016-02-08,2016-02-08,True,52.0,146.0,2016-02-09,1,True
+event_C,160,1999-02-17,1999-02-17,True,69.2,149.0,1999-02-18,1,True
+event_D,420,2006-02-21,2006-02-21,True,103.9,160.2,2006-02-21,0,True
+event_E,168,2007-02-04,2007-02-04,True,65.7,113.8,2007-02-05,1,True
+event_F,207,1998-02-12,1998-02-12,True,86.6,133.5,1998-02-23,11,True
+event_G,143,2004-02-27,2004-02-27,True,42.6,61.6,2004-03-05,7,True
