@@ -1,0 +1,57 @@
+storyline,subcatchment,scenario,metric,total,land_cover,initial_state,total_pct,land_cover_pct,initial_state_pct
+A: most intense (2679 yr),SB6,Fully restored,max_1day_runoff,-21.48,-19.127,-2.353,-23.186,-20.646,-2.54
+A: most intense (2679 yr),SB6,Fully restored,max_3day_runoff,-15.498,-13.542,-1.956,-25.205,-22.023,-3.181
+A: most intense (2679 yr),SB6,Fully restored,event_total_runoff_mm,-50.998,-33.168,-17.83,-18.396,-11.965,-6.432
+A: most intense (2679 yr),SB6,Fully restored,antecedent_soil_moisture_mm,-6.261,12.372,-18.633,-1.025,2.026,-3.052
+A: most intense (2679 yr),SB6,"Restored, multi-use",max_1day_runoff,-20.895,-18.549,-2.346,-22.554,-20.022,-2.533
+A: most intense (2679 yr),SB6,"Restored, multi-use",max_3day_runoff,-15.122,-13.205,-1.918,-24.594,-21.475,-3.119
+A: most intense (2679 yr),SB6,"Restored, multi-use",event_total_runoff_mm,-49.688,-32.279,-17.409,-17.924,-11.644,-6.28
+A: most intense (2679 yr),SB6,"Restored, multi-use",antecedent_soil_moisture_mm,-6.853,12.222,-19.074,-1.122,2.002,-3.124
+B: upstream-driven (317 yr),SB6,Fully restored,max_1day_runoff,-15.51,-14.157,-1.353,-42.456,-38.754,-3.702
+B: upstream-driven (317 yr),SB6,Fully restored,max_3day_runoff,-10.988,-9.985,-1.004,-42.655,-38.759,-3.896
+B: upstream-driven (317 yr),SB6,Fully restored,event_total_runoff_mm,-43.651,-33.336,-10.315,-36.304,-27.725,-8.579
+B: upstream-driven (317 yr),SB6,Fully restored,antecedent_soil_moisture_mm,-43.968,-8.325,-35.643,-12.583,-2.382,-10.2
+B: upstream-driven (317 yr),SB6,"Restored, multi-use",max_1day_runoff,-15.37,-14.001,-1.369,-42.074,-38.326,-3.748
+B: upstream-driven (317 yr),SB6,"Restored, multi-use",max_3day_runoff,-10.868,-9.879,-0.989,-42.189,-38.349,-3.84
+B: upstream-driven (317 yr),SB6,"Restored, multi-use",event_total_runoff_mm,-43.115,-32.927,-10.188,-35.859,-27.386,-8.473
+B: upstream-driven (317 yr),SB6,"Restored, multi-use",antecedent_soil_moisture_mm,-43.635,-8.186,-35.449,-12.487,-2.343,-10.144
+C: upstream-driven (160 yr),SB6,Fully restored,max_1day_runoff,-18.401,-16.159,-2.243,-32.327,-28.387,-3.94
+C: upstream-driven (160 yr),SB6,Fully restored,max_3day_runoff,-6.535,-5.388,-1.147,-29.851,-24.612,-5.239
+C: upstream-driven (160 yr),SB6,Fully restored,event_total_runoff_mm,-27.438,-13.66,-13.778,-21.748,-10.827,-10.921
+C: upstream-driven (160 yr),SB6,Fully restored,antecedent_soil_moisture_mm,-6.521,8.743,-15.264,-1.082,1.451,-2.533
+C: upstream-driven (160 yr),SB6,"Restored, multi-use",max_1day_runoff,-18.104,-15.881,-2.223,-31.805,-27.9,-3.905
+C: upstream-driven (160 yr),SB6,"Restored, multi-use",max_3day_runoff,-6.427,-5.297,-1.13,-29.358,-24.196,-5.162
+C: upstream-driven (160 yr),SB6,"Restored, multi-use",event_total_runoff_mm,-26.878,-13.406,-13.472,-21.304,-10.626,-10.679
+C: upstream-driven (160 yr),SB6,"Restored, multi-use",antecedent_soil_moisture_mm,-5.654,8.508,-14.161,-0.938,1.412,-2.35
+D: downstream-driven (420 yr),SB6,Fully restored,max_1day_runoff,-14.186,-12.459,-1.728,-24.402,-21.43,-2.972
+D: downstream-driven (420 yr),SB6,Fully restored,max_3day_runoff,-6.984,-5.81,-1.173,-22.058,-18.353,-3.705
+D: downstream-driven (420 yr),SB6,Fully restored,event_total_runoff_mm,-32.152,-17.105,-15.046,-16.521,-8.789,-7.731
+D: downstream-driven (420 yr),SB6,Fully restored,antecedent_soil_moisture_mm,-12.77,10.063,-22.833,-2.143,1.689,-3.832
+D: downstream-driven (420 yr),SB6,"Restored, multi-use",max_1day_runoff,-13.721,-11.882,-1.838,-23.601,-20.439,-3.162
+D: downstream-driven (420 yr),SB6,"Restored, multi-use",max_3day_runoff,-6.66,-5.508,-1.152,-21.036,-17.396,-3.639
+D: downstream-driven (420 yr),SB6,"Restored, multi-use",event_total_runoff_mm,-30.946,-16.268,-14.678,-15.901,-8.359,-7.542
+D: downstream-driven (420 yr),SB6,"Restored, multi-use",antecedent_soil_moisture_mm,-11.063,9.998,-21.062,-1.857,1.678,-3.534
+E: downstream-driven (168 yr),SB6,Fully restored,max_1day_runoff,-4.96,-3.838,-1.122,-18.348,-14.196,-4.151
+E: downstream-driven (168 yr),SB6,Fully restored,max_3day_runoff,-4.241,-3.107,-1.134,-20.831,-15.261,-5.57
+E: downstream-driven (168 yr),SB6,Fully restored,event_total_runoff_mm,-38.567,-18.882,-19.685,-19.687,-9.639,-10.049
+E: downstream-driven (168 yr),SB6,Fully restored,antecedent_soil_moisture_mm,-15.09,13.129,-28.219,-2.647,2.303,-4.95
+E: downstream-driven (168 yr),SB6,"Restored, multi-use",max_1day_runoff,-4.61,-3.527,-1.083,-17.054,-13.046,-4.008
+E: downstream-driven (168 yr),SB6,"Restored, multi-use",max_3day_runoff,-4.014,-2.908,-1.106,-19.713,-14.282,-5.431
+E: downstream-driven (168 yr),SB6,"Restored, multi-use",event_total_runoff_mm,-37.268,-18.058,-19.211,-19.024,-9.218,-9.806
+E: downstream-driven (168 yr),SB6,"Restored, multi-use",antecedent_soil_moisture_mm,-14.532,12.975,-27.507,-2.549,2.276,-4.825
+F: double peak (207 yr),SB6,Fully restored,max_1day_runoff,-5.936,-4.922,-1.014,-19.558,-16.217,-3.34
+F: double peak (207 yr),SB6,Fully restored,max_3day_runoff,-3.285,-2.447,-0.838,-20.87,-15.545,-5.326
+F: double peak (207 yr),SB6,Fully restored,event_total_runoff_mm,-35.431,-18.497,-16.934,-22.672,-11.836,-10.836
+F: double peak (207 yr),SB6,Fully restored,antecedent_soil_moisture_mm,-16.639,14.265,-30.904,-3.123,2.677,-5.8
+F: double peak (207 yr),SB6,"Restored, multi-use",max_1day_runoff,-5.547,-4.491,-1.056,-18.278,-14.797,-3.48
+F: double peak (207 yr),SB6,"Restored, multi-use",max_3day_runoff,-3.084,-2.254,-0.83,-19.597,-14.324,-5.273
+F: double peak (207 yr),SB6,"Restored, multi-use",event_total_runoff_mm,-34.405,-17.788,-16.617,-22.015,-11.382,-10.633
+F: double peak (207 yr),SB6,"Restored, multi-use",antecedent_soil_moisture_mm,-16.18,14.24,-30.419,-3.037,2.673,-5.709
+G: double peak (143 yr),SB6,Fully restored,max_1day_runoff,-6.636,-5.747,-0.889,-23.553,-20.398,-3.155
+G: double peak (143 yr),SB6,Fully restored,max_3day_runoff,-3.436,-2.685,-0.752,-18.829,-14.71,-4.119
+G: double peak (143 yr),SB6,Fully restored,event_total_runoff_mm,-37.756,-21.149,-16.607,-15.737,-8.815,-6.922
+G: double peak (143 yr),SB6,Fully restored,antecedent_soil_moisture_mm,-0.286,11.326,-11.612,-0.042,1.681,-1.723
+G: double peak (143 yr),SB6,"Restored, multi-use",max_1day_runoff,-6.616,-5.693,-0.922,-23.481,-20.207,-3.274
+G: double peak (143 yr),SB6,"Restored, multi-use",max_3day_runoff,-3.423,-2.655,-0.767,-18.753,-14.548,-4.205
+G: double peak (143 yr),SB6,"Restored, multi-use",event_total_runoff_mm,-37.085,-20.834,-16.251,-15.457,-8.684,-6.773
+G: double peak (143 yr),SB6,"Restored, multi-use",antecedent_soil_moisture_mm,0.535,11.225,-10.689,0.079,1.666,-1.586

@@ -69,6 +69,9 @@ once, so a partial copy fails clearly rather than halfway through the analysis.
 - `dump_sensitivity/`: the pilot's land covers re-run from the degraded run's restart
   state. What lets notebook 01 separate the vegetation acting during the event from the
   soil moisture that vegetation produced during spin-up.
+- `dump_sens_eventsa-g/`: the same idea, extended 2026-08-17 to all seven catalogue
+  events. Notebook 02 section 14 runs the decomposition these enable, at sub-basin and
+  whole-catchment scale.
 - `landcover_arcgis.gdb` and `colours_lc_classes.xlsx`: source land cover, for the
   optional figure below.
 - `derived/`: written by the two one-time scripts, not delivered.

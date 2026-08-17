@@ -292,6 +292,48 @@ def test_missing_boundary_feature_fails_loudly():
         load_boundary(path, name_field="shapeName", name_value="Nowhere")
 
 
+def test_dump_sensitivity_metrics_returns_the_four_named_metrics():
+    """A convenience bundle, not a new definition — every value must match calling
+    the four metric functions directly, which is what the decomposition needs to
+    stay comparable to notebook 01's.
+    """
+    runoff = _series([0, 2, 5, 1, 0], days=[-2, -1, 0, 1, 2])
+    soil_moisture = _series([10, 12, 14, 11, 9], days=[-2, -1, 0, 1, 2])
+    window = [-2, 2]
+
+    result = metrics.dump_sensitivity_metrics(runoff, soil_moisture, window)
+
+    assert set(result) == {"max_1day_runoff", "max_3day_runoff",
+                           "event_total_runoff_mm", "antecedent_soil_moisture_mm"}
+    assert float(result["max_1day_runoff"]) == float(metrics.max_1day(runoff, window))
+    assert float(result["max_3day_runoff"]) == float(
+        metrics.max_rolling_3day(runoff, window))
+    assert float(result["event_total_runoff_mm"]) == float(
+        metrics.event_total(runoff, window))
+    assert float(result["antecedent_soil_moisture_mm"]) == float(
+        metrics.antecedent_soil_moisture(soil_moisture, days_before=abs(window[0])))
+
+
+def test_dump_sensitivity_metrics_works_on_a_per_subbasin_series():
+    """Must reduce over time only, unchanged, on a (time, subcatchment) series —
+    that is what lets notebook 02 call it once for the union and once per basin.
+    """
+    runoff = xr.concat(
+        [_series([0, 2, 5, 1, 0], days=[-2, -1, 0, 1, 2]),
+         _series([0, 1, 8, 2, 0], days=[-2, -1, 0, 1, 2])],
+        dim="subcatchment").assign_coords(subcatchment=["SB1", "SB2"])
+    soil_moisture = xr.concat(
+        [_series([10, 12, 14, 11, 9], days=[-2, -1, 0, 1, 2]),
+         _series([20, 22, 24, 21, 19], days=[-2, -1, 0, 1, 2])],
+        dim="subcatchment").assign_coords(subcatchment=["SB1", "SB2"])
+
+    result = metrics.dump_sensitivity_metrics(runoff, soil_moisture, [-2, 2])
+
+    assert result["max_1day_runoff"].sizes == {"subcatchment": 2}
+    assert list(result["max_1day_runoff"].values) == [5.0, 8.0]
+    assert list(result["event_total_runoff_mm"].values) == [8.0, 11.0]
+
+
 def test_decompose_land_cover_effect_parts_sum_to_the_total():
     """land_cover + initial_state == total, by construction — the whole point.
 

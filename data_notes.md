@@ -1230,10 +1230,12 @@ about 12 mm. Worth resolving before quoting a full water balance.
 
 ### Retested on the seven events (2026-08-05)
 
-The dump-sensitivity decomposition cannot be repeated: those twins exist for the
-superseded pilot storyline only. What seven events do give is a test of the two claims
-above that do not need them. Notebook 02 section 12, event totals over the narrow
-window, whole catchment, fully restored minus degraded, mm:
+At the time the dump-sensitivity decomposition could not be repeated: those twins
+existed for the superseded pilot storyline only. (Extended to all seven events
+2026-08-17; see "Dump-sensitivity runs, extended to all seven events" below.) What
+seven events gave in the meantime was a test of the two claims above that do not need
+the twins. Notebook 02 section 12, event totals over the narrow window, whole
+catchment, fully restored minus degraded, mm:
 
 | event | surface runoff | saturation-excess | infiltration-excess | subsurface | soil water gained | ET |
 |---|---|---|---|---|---|---|
@@ -1265,3 +1267,45 @@ The runs share one soil. No result in this project can be a soil-property effect
 Notebook 02 asserts this rather than assuming it, and prints a warning if a future
 delivery breaks it. It makes the same assertion about `frac` being identical ACROSS
 storylines, which is what licenses reading the land-cover maps from one event.
+
+## Dump-sensitivity runs, extended to all seven events (2026-08-17)
+
+`data/dump_sens_eventsa-g/`: the same two twins as the pilot (restored,
+restored_multi_use, both from the degraded dump), one pair per catalogue event, 14
+files. One flat directory, not one per event: the event letter is in the filename
+instead, same convention `storylines[].dir` uses for the main runs.
+
+Verified the same way as the pilot pair above, nan-aware, across all 14 twins against
+each one's own scenario's main run, same event:
+
+| field | max abs difference | carried by the dump? |
+|---|---|---|
+| `frac`, `sm_sat`, `satcon`, `sathh`, `b` | 0, every one of the 14 | no, from the ancillary |
+| `smc_tot` at t0 | 185 to 188 mm, every one of the 14 | yes |
+
+Same conclusion as the pilot: each twin shares its own scenario's land cover and soil
+exactly, differing only in the initial state, so the decomposition is clean on every
+event. Notebook 02 section 14 checks this itself, the same way section 9 and section
+12 check `frac` and the soil ancillaries, rather than assuming it.
+
+Notebook 02 section 14 runs the decomposition at sub-basin and union (whole-catchment)
+scale, narrow window, the same four metrics as the pilot (`metrics.
+dump_sensitivity_metrics`, `metrics.decompose_land_cover_effect`):
+`outputs/tables/seven_events/dump_decomposition_subcatchment.csv` and
+`dump_decomposition_union.csv`.
+
+For peak 1-day runoff, land cover is a median 89% of the total effect across all 126
+(event, sub-basin, land cover) rows (range 3 to 100%), and a median 88% over the union
+across the 14 (event, land cover) rows (range 76 to 91%). Close to the pilot's 91% at
+catchment scale: the pilot's headline finding holds across all seven events, not just
+the one it was first measured on.
+
+Antecedent soil moisture reproduces the pilot's sign split on 6 of 7 events (union
+scale): `land_cover` positive (+1.09 to +1.55% of baseline) and `initial_state`
+negative and larger in magnitude (-1.13 to -5.94% of baseline), restored vegetation
+transpiring more during spin-up so the restored run usually enters the storyline
+drier. Event B is the exception: `land_cover` is also negative there (-1.13 to
+-1.18%), so both contributions point the same way instead of partly cancelling. Not
+investigated further here; flagging it rather than smoothing it into the six-event
+pattern. Quote the `land_cover` column for this metric, not `total`, same caveat as
+the pilot.

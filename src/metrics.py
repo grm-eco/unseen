@@ -326,6 +326,45 @@ def compare_to_baseline(scenario_value, baseline_value):
     return absolute, percent
 
 
+def dump_sensitivity_metrics(runoff, soil_moisture, window):
+    """The four metrics a dump-sensitivity decomposition compares.
+
+    Bundles exactly the metrics :func:`decompose_land_cover_effect` needs so the
+    "own run", "common-dump twin" and "baseline" sides of a split are computed the
+    same way every time — a convenience wrapper, not a new definition. Matches
+    the four notebook 01 decomposes (``max_1day_runoff``, ``max_3day_runoff``,
+    ``event_total_runoff_mm``, ``antecedent_soil_moisture_mm``).
+
+    Every metric here reduces over ``time`` only, so this works unchanged on a
+    catchment-scalar series (dims: time) or a per-sub-basin series (dims: time,
+    subcatchment): pass the union series for a whole-catchment decomposition, or a
+    :func:`subcatchment_mean` result for a per-basin one.
+
+    Parameters
+    ----------
+    runoff : xarray.DataArray
+        Runoff, mm/day, carrying ``days_from_t0``.
+    soil_moisture : xarray.DataArray
+        Soil moisture (state), mm, carrying ``days_from_t0``.
+    window : list[int]
+        ``[start, end]`` days from t0, e.g. ``config.yaml``'s ``windows.narrow``.
+
+    Returns
+    -------
+    dict
+        Keys ``max_1day_runoff``, ``max_3day_runoff``, ``event_total_runoff_mm``,
+        ``antecedent_soil_moisture_mm``; each a DataArray, scalar or carrying
+        whatever non-time dims the input carried.
+    """
+    return {
+        "max_1day_runoff": max_1day(runoff, window),
+        "max_3day_runoff": max_rolling_3day(runoff, window),
+        "event_total_runoff_mm": event_total(runoff, window),
+        "antecedent_soil_moisture_mm": antecedent_soil_moisture(
+            soil_moisture, days_before=abs(window[0])),
+    }
+
+
 def decompose_land_cover_effect(baseline_value, common_dump_value, own_dump_value):
     """Split a scenario's total effect into land-cover and antecedent-state parts.
 

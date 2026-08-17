@@ -420,9 +420,11 @@ scenarios:
 # is already the common-dump reference. That is why only two files were delivered.
 # ---------------------------------------------------------------------
 #
-# `storyline_id` records WHICH event each twin belongs to. They were delivered
-# for the pilot only, so notebook 02 has no decomposition to run and answers the
-# mechanism question a different way (see its section 12).
+# `storyline_id` records WHICH event each twin belongs to. Delivered for the pilot
+# at first, so notebook 02 answered the mechanism question a different way (its
+# section 12: the surface-runoff split, soil water gained, ET change). Extended to
+# all seven catalogue events 2026-08-17 (data/dump_sens_eventsa-g/), so notebook 02
+# section 14 now runs this same decomposition too, at sub-basin and union scale.
 dump_sensitivity:
   - scenario_id: restored
     storyline_id: pilot_ens0_2010init
@@ -433,6 +435,82 @@ dump_sensitivity:
     storyline_id: pilot_ens0_2010init
     dump_from: degraded
     file: dump_sensitivity/seas5.1_approp_combos_withoutTriff_withAdjCurrDump.Daily.nc
+    available: true
+
+  # ---- The seven catalogue events, delivered 2026-08-17 -------------------
+  # Same two twins per event as the pilot above (restored and restored_multi_use,
+  # both from the degraded dump); `degraded` needs no twin, same reason as the
+  # pilot. One flat directory, not one per event: the event letter is in the
+  # filename instead, same convention `storylines[].dir` uses for the main runs.
+  - scenario_id: restored
+    storyline_id: event_A
+    dump_from: degraded
+    file: dump_sens_eventsa-g/seas5_eventA_restored_withoutTriff_dumpCurrentAdj.Daily.nc
+    available: true
+  - scenario_id: restored_multi_use
+    storyline_id: event_A
+    dump_from: degraded
+    file: dump_sens_eventsa-g/seas5_eventA_approp_combos_withoutTriff_dumpCurrentAdj.Daily.nc
+    available: true
+  - scenario_id: restored
+    storyline_id: event_B
+    dump_from: degraded
+    file: dump_sens_eventsa-g/seas5_eventB_restored_withoutTriff_dumpCurrentAdj.Daily.nc
+    available: true
+  - scenario_id: restored_multi_use
+    storyline_id: event_B
+    dump_from: degraded
+    file: dump_sens_eventsa-g/seas5_eventB_approp_combos_withoutTriff_dumpCurrentAdj.Daily.nc
+    available: true
+  - scenario_id: restored
+    storyline_id: event_C
+    dump_from: degraded
+    file: dump_sens_eventsa-g/seas5_eventC_restored_withoutTriff_dumpCurrentAdj.Daily.nc
+    available: true
+  - scenario_id: restored_multi_use
+    storyline_id: event_C
+    dump_from: degraded
+    file: dump_sens_eventsa-g/seas5_eventC_approp_combos_withoutTriff_dumpCurrentAdj.Daily.nc
+    available: true
+  - scenario_id: restored
+    storyline_id: event_D
+    dump_from: degraded
+    file: dump_sens_eventsa-g/seas5_eventD_restored_withoutTriff_dumpCurrentAdj.Daily.nc
+    available: true
+  - scenario_id: restored_multi_use
+    storyline_id: event_D
+    dump_from: degraded
+    file: dump_sens_eventsa-g/seas5_eventD_approp_combos_withoutTriff_dumpCurrentAdj.Daily.nc
+    available: true
+  - scenario_id: restored
+    storyline_id: event_E
+    dump_from: degraded
+    file: dump_sens_eventsa-g/seas5_eventE_restored_withoutTriff_dumpCurrentAdj.Daily.nc
+    available: true
+  - scenario_id: restored_multi_use
+    storyline_id: event_E
+    dump_from: degraded
+    file: dump_sens_eventsa-g/seas5_eventE_approp_combos_withoutTriff_dumpCurrentAdj.Daily.nc
+    available: true
+  - scenario_id: restored
+    storyline_id: event_F
+    dump_from: degraded
+    file: dump_sens_eventsa-g/seas5_eventF_restored_withoutTriff_dumpCurrentAdj.Daily.nc
+    available: true
+  - scenario_id: restored_multi_use
+    storyline_id: event_F
+    dump_from: degraded
+    file: dump_sens_eventsa-g/seas5_eventF_approp_combos_withoutTriff_dumpCurrentAdj.Daily.nc
+    available: true
+  - scenario_id: restored
+    storyline_id: event_G
+    dump_from: degraded
+    file: dump_sens_eventsa-g/seas5_eventG_restored_withoutTriff_dumpCurrentAdj.Daily.nc
+    available: true
+  - scenario_id: restored_multi_use
+    storyline_id: event_G
+    dump_from: degraded
+    file: dump_sens_eventsa-g/seas5_eventG_approp_combos_withoutTriff_dumpCurrentAdj.Daily.nc
     available: true
 
 # ---------------------------------------------------------------------

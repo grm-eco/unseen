@@ -83,7 +83,8 @@ from src.io import (load_config, load_map_boundaries, analysis_boundary_name,
                     open_scenario, open_historical, clip_to_morondava,
                     open_land_cover_map, load_land_cover_classes,
                     land_cover_available, model_domain_extent, raster_extent,
-                    filename_slug)
+                    filename_slug, available_dump_sensitivity_runs,
+                    open_dump_sensitivity)
 from src.events import add_days_from_t0, find_rainfall_peak, select_window
 from src import metrics, plotting
 
@@ -1617,6 +1618,286 @@ if unprecedented and len(unprecedented) < len(storylines):
 else:
     print("all or none of the events are unprecedented, so there is nothing to split "
           "on at catchment scale.")
+
+# %% [markdown]
+# ## 14. Dump sensitivity: is the effect the land cover during the event or the head start from initial conditions?
+#
+# Section 7 conflates two claims. A restored scenario differs from degraded because
+# (a) its vegetation acts during the event and because (b) it was spun up under that vegetation, so entered
+# the run with different soil moisture.
+#
+# The `dump_sensitivity` runs separate these two effects: each scenario's land cover started
+# from the degraded run's dump (the JULES restart state), so land cover is the only
+# difference left. 
+#
+# | comparison | isolates |
+# |---|---|
+# | scenario's own run minus baseline | total effect (section 7) |
+# | scenario's cover on baseline's dump minus baseline | land cover during the run |
+# | scenario's own run minus same cover on baseline's dump | antecedent state |
+#
+# The two parts sum to the total (`metrics.decompose_land_cover_effect`).
+
+
+# %% [markdown]
+# ### 14a. Load the dump-sensitivity runs
+
+# %%
+# Load every delivered twin, clip to the catchment, add days_from_t0 — same recipe
+# section 3 used for the main scenarios. Keyed storyline -> scenario, so a storyline
+# missing a twin (partial delivery, or a withdrawn cover) is an empty inner dict
+# rather than a crash.
+dump_catchments = {}
+for storyline in storylines:
+    sid_storyline, t0 = storyline["id"], storyline["t0"]
+    dump_catchments[sid_storyline] = {}
+    for run in available_dump_sensitivity_runs(cfg):
+        if run["storyline_id"] != sid_storyline:
+            continue
+        ds = open_dump_sensitivity(cfg, run["scenario_id"], storyline_id=sid_storyline)
+        clipped = clip_to_morondava(ds, boundaries[analysis_layer], method=clip_method)
+        dump_catchments[sid_storyline][run["scenario_id"]] = add_days_from_t0(clipped, t0)
+
+dump_scenario_ids = sorted({sid for per_storyline in dump_catchments.values()
+                            for sid in per_storyline})
+n_twins = sum(len(per_storyline) for per_storyline in dump_catchments.values())
+if n_twins:
+    print(f"dump-sensitivity twins loaded: {n_twins} "
+          f"({len(storylines)} storylines x {len(dump_scenario_ids)} land covers) — "
+          + ", ".join(labels[sid] for sid in dump_scenario_ids))
+else:
+    print("no dump-sensitivity runs delivered for these storylines — section 14 is "
+          "skipped")
+
+# %%
+# Union and per-sub-basin series for the twins, same weighting sections 5/6 use
+# (`union_mean`, `basin_weights`), so a dump-sensitivity number is directly
+# comparable to the main scenario's. Only the two variables the decomposition needs;
+# the main-scenario series already exist as `catchment` and `basin_series` (section 5)
+# and are reused as-is below, not recomputed.
+DUMP_VARS = ["runoff", "soil_moisture"]
+
+dump_union_series = {
+    sid_storyline: {
+        sid: {var: union_mean(clipped[var]) for var in DUMP_VARS}
+        for sid, clipped in per_storyline.items()
+    }
+    for sid_storyline, per_storyline in dump_catchments.items()
+}
+
+dump_basin_series = {
+    sid_storyline: {
+        sid: {var: metrics.subcatchment_mean(clipped[var], basin_weights).compute()
+              for var in DUMP_VARS}
+        for sid, clipped in per_storyline.items()
+    }
+    for sid_storyline, per_storyline in dump_catchments.items()
+}
+
+# %%
+# Data health: a dump twin must share its own scenario's land cover and soil
+# EXACTLY, differing only in the initial state, or the decomposition is not clean.
+# Verified rather than assumed, the same way sections 9 and 12 check `frac` and the
+# soil ancillaries — here against each twin's own scenario, same event.
+DUMP_ANCILLARIES = ["frac", "sm_sat", "satcon", "sathh", "b"]
+rows = []
+for storyline in storylines:
+    sid_storyline = storyline["id"]
+    for run in available_dump_sensitivity_runs(cfg):
+        if run["storyline_id"] != sid_storyline:
+            continue
+        twin_raw = xr.open_dataset(run["path"])
+        main_raw = xr.open_dataset(storyline["run_paths"][run["scenario_id"]])
+        for name in DUMP_ANCILLARIES:
+            rows.append({
+                "storyline": storyline["label"], "scenario": labels[run["scenario_id"]],
+                "field": name,
+                "max_abs_difference": float(np.nanmax(np.abs(
+                    twin_raw[name].values - main_raw[name].values))),
+            })
+
+dump_ancillary_check = pd.DataFrame(rows)
+if dump_ancillary_check.empty:
+    print("no twins to check.")
+elif dump_ancillary_check["max_abs_difference"].max() == 0:
+    print(f"land cover and soil ancillaries are bit-identical between every dump twin "
+          f"and its own scenario's main run ({', '.join(DUMP_ANCILLARIES)}, "
+          f"{n_twins} twin(s) checked). Every difference below is the initial "
+          f"state, nothing else.")
+else:
+    print("WARNING: a dump twin's land cover or soil differs from its own scenario's "
+          "main run. The decomposition below is not clean. Investigate before using "
+          "it.")
+    print(dump_ancillary_check[dump_ancillary_check["max_abs_difference"] > 0]
+          .to_string(index=False))
+
+# %% [markdown]
+# ### 14b. By sub-basin
+#
+# One decomposition per (storyline, sub-basin, scenario, metric).
+
+
+# %%
+DECOMPOSED_METRICS = ["max_1day_runoff", "max_3day_runoff",
+                      "event_total_runoff_mm", "antecedent_soil_moisture_mm"]
+
+rows = []
+for storyline in storylines:
+    sid_storyline = storyline["id"]
+    baseline_metrics = metrics.dump_sensitivity_metrics(
+        basin_series[sid_storyline][baseline_id]["runoff"],
+        basin_series[sid_storyline][baseline_id]["soil_moisture"], narrow)
+    for sid in dump_catchments[sid_storyline]:
+        own_metrics = metrics.dump_sensitivity_metrics(
+            basin_series[sid_storyline][sid]["runoff"],
+            basin_series[sid_storyline][sid]["soil_moisture"], narrow)
+        twin_metrics = metrics.dump_sensitivity_metrics(
+            dump_basin_series[sid_storyline][sid]["runoff"],
+            dump_basin_series[sid_storyline][sid]["soil_moisture"], narrow)
+        for metric_name in DECOMPOSED_METRICS:
+            for basin in subcatchment_names:
+                split = metrics.decompose_land_cover_effect(
+                    baseline_value=float(
+                        baseline_metrics[metric_name].sel(subcatchment=basin)),
+                    common_dump_value=float(
+                        twin_metrics[metric_name].sel(subcatchment=basin)),
+                    own_dump_value=float(
+                        own_metrics[metric_name].sel(subcatchment=basin)),
+                )
+                rows.append({"storyline": storyline["label"], "subcatchment": basin,
+                             "scenario": labels[sid], "metric": metric_name, **split})
+
+dump_decomposition_subcatchment = pd.DataFrame(rows).round(3)
+dump_decomposition_subcatchment.to_csv(
+    tabdir / "dump_decomposition_subcatchment.csv", index=False)
+print(f"{len(dump_decomposition_subcatchment)} rows = {len(storylines)} storylines x "
+      f"{len(subcatchment_names)} sub-basins x {len(dump_scenario_ids)} land covers x "
+      f"{len(DECOMPOSED_METRICS)} metrics")
+dump_decomposition_subcatchment.head(12)
+
+# %%
+# Headline figure: peak 1-day runoff, split by cause. One grid per land cover with a
+# twin, same recipe section 7a used (rows storylines, columns sub-basins) but bars
+# are the two contributions rather than the three land covers.
+COMPONENT_LABELS = {"land_cover_pct": "land cover during run",
+                    "initial_state_pct": "initial state (dump)"}
+component_colour = plotting.series_colours(list(COMPONENT_LABELS.values()),
+                                           cfg["plotting"]["category_colours"])
+peak_split = dump_decomposition_subcatchment[
+    dump_decomposition_subcatchment["metric"] == "max_1day_runoff"
+].set_index(["scenario", "storyline", "subcatchment"])
+
+dump_subcatchment_figures = {}
+for sid in dump_scenario_ids:
+    grid_values = {
+        storyline["label"]: {
+            basin: {label: float(peak_split.loc[(labels[sid], storyline["label"], basin),
+                                                col])
+                   for col, label in COMPONENT_LABELS.items()}
+            for basin in subcatchment_names
+        }
+        for storyline in storylines if sid in dump_catchments[storyline["id"]]
+    }
+    dump_subcatchment_figures[sid] = plotting.plot_subcatchment_bar_grid(
+        grid_values, colors=component_colour,
+        save_path=figdir / f"14_dump_decomposition_subcatchment_{sid}.png",
+        title=(f"Peak 1-day runoff change vs degraded, split by cause "
+              f"({labels[sid]}, narrow window)"),
+        ylabel="% change vs degraded",
+    )
+print(f"wrote {len(dump_subcatchment_figures)} sub-basin decomposition figures to "
+      f"{figdir}")
+
+# %% [markdown]
+# ### 14c. Over the union of sub-basins
+
+# %%
+rows = []
+for storyline in storylines:
+    sid_storyline = storyline["id"]
+    baseline_metrics = metrics.dump_sensitivity_metrics(
+        catchment[sid_storyline][baseline_id]["runoff"],
+        catchment[sid_storyline][baseline_id]["soil_moisture"], narrow)
+    for sid in dump_catchments[sid_storyline]:
+        own_metrics = metrics.dump_sensitivity_metrics(
+            catchment[sid_storyline][sid]["runoff"],
+            catchment[sid_storyline][sid]["soil_moisture"], narrow)
+        twin_metrics = metrics.dump_sensitivity_metrics(
+            dump_union_series[sid_storyline][sid]["runoff"],
+            dump_union_series[sid_storyline][sid]["soil_moisture"], narrow)
+        for metric_name in DECOMPOSED_METRICS:
+            split = metrics.decompose_land_cover_effect(
+                baseline_value=float(baseline_metrics[metric_name]),
+                common_dump_value=float(twin_metrics[metric_name]),
+                own_dump_value=float(own_metrics[metric_name]),
+            )
+            rows.append({"storyline": storyline["label"], "scenario": labels[sid],
+                         "metric": metric_name, **split})
+
+dump_decomposition_union = pd.DataFrame(rows).round(3)
+dump_decomposition_union.to_csv(tabdir / "dump_decomposition_union.csv", index=False)
+print(f"{len(dump_decomposition_union)} rows = {len(storylines)} storylines x "
+      f"{len(dump_scenario_ids)} land covers x {len(DECOMPOSED_METRICS)} metrics")
+dump_decomposition_union.round(1)
+
+# %%
+# Same reuse trick section 7b used: one "sub-basin" (the whole catchment), storylines
+# as columns, so the bar colours and figure code match 14b's exactly.
+union_split = dump_decomposition_union[
+    dump_decomposition_union["metric"] == "max_1day_runoff"
+].set_index(["scenario", "storyline"])
+
+dump_union_figures = {}
+for sid in dump_scenario_ids:
+    grid_values = {
+        "Whole catchment": {
+            storyline["label"]: {label: float(union_split.loc[(labels[sid],
+                                                               storyline["label"]), col])
+                                 for col, label in COMPONENT_LABELS.items()}
+            for storyline in storylines if sid in dump_catchments[storyline["id"]]
+        }
+    }
+    dump_union_figures[sid] = plotting.plot_subcatchment_bar_grid(
+        grid_values, colors=component_colour,
+        save_path=figdir / f"14b_dump_decomposition_union_{sid}.png",
+        title=(f"Peak 1-day runoff change vs degraded over the whole catchment, "
+              f"split by cause ({labels[sid]})"),
+        ylabel="% change vs degraded",
+    )
+print(f"wrote {len(dump_union_figures)} union decomposition figures to {figdir}")
+
+# %%
+# Reading: land cover's share of the total effect, peak 1-day runoff — the
+# single-event answer notebook 01 gave, now checked against the seven-event,
+# sub-basin-resolved evidence. Restricted to this one metric: the other three can
+# have opposing-sign contributions (see notebook 01 section 7b), where "share of
+# the total" is not a meaningful number.
+peak_rows = dump_decomposition_subcatchment[
+    dump_decomposition_subcatchment["metric"] == "max_1day_runoff"].copy()
+union_peak_rows = dump_decomposition_union[
+    dump_decomposition_union["metric"] == "max_1day_runoff"].copy()
+
+if peak_rows.empty:
+    print("no sub-basin decomposition to summarise.")
+else:
+    peak_rows["land_cover_share"] = (peak_rows["land_cover_pct"].abs()
+                                     / peak_rows["total_pct"].abs())
+    print(f"by sub-basin: land cover is a median "
+          f"{100 * peak_rows['land_cover_share'].median():.0f}% of the total effect "
+          f"across {len(peak_rows)} (event, sub-basin, land cover) rows (range "
+          f"{100 * peak_rows['land_cover_share'].min():.0f}-"
+          f"{100 * peak_rows['land_cover_share'].max():.0f}%).")
+
+if union_peak_rows.empty:
+    print("no union decomposition to summarise.")
+else:
+    union_peak_rows["land_cover_share"] = (union_peak_rows["land_cover_pct"].abs()
+                                           / union_peak_rows["total_pct"].abs())
+    print(f"over the union: land cover is a median "
+          f"{100 * union_peak_rows['land_cover_share'].median():.0f}% of the total "
+          f"effect across {len(union_peak_rows)} (event, land cover) rows (range "
+          f"{100 * union_peak_rows['land_cover_share'].min():.0f}-"
+          f"{100 * union_peak_rows['land_cover_share'].max():.0f}%).")
 
 # %%
 # Release the dask workers, then report where the artefacts landed. Figures and tables
